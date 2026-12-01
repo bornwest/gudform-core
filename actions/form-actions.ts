@@ -19,6 +19,7 @@ import {
 } from "@/lib/form-access";
 import { isFormOwner } from "@/lib/form-ownership";
 import { validateRedirectUrl } from "@/lib/url-validation";
+import { getQuestionSettingsIssues } from "@/lib/validations/form";
 import { getRequestIp } from "@/lib/request-ip";
 import {
   createCompletedFormResponse,
@@ -484,6 +485,13 @@ export async function saveQuestions(
     where: { id: formId, ...editableFormsWhere(user.id) },
   });
   if (!form) throw new Error("Form not found");
+
+  // Reject settings that would make a question impossible to answer. The
+  // builder checks this before saving, so this only catches bypasses.
+  questions.forEach((q, i) => {
+    const issue = getQuestionSettingsIssues(q.type, q.properties)[0];
+    if (issue) throw new Error(`Question ${i + 1}: ${issue.message}`);
+  });
 
   // Published and closed forms save to draftQuestions so the live version
   // (and what a reopened form shows) isn't changed until "Publish Changes".

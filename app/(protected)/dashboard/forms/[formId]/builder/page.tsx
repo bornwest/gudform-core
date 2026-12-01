@@ -44,6 +44,7 @@ import {
   normalizeRedirectUrlInput,
   validateRedirectUrl,
 } from "@/lib/url-validation";
+import { getQuestionSettingsIssues } from "@/lib/validations/form";
 import {
   contrastColor,
   FORM_SLUG_MAX_LENGTH,
@@ -389,7 +390,25 @@ export default function FormBuilderPage() {
   // Explicit save
   // -----------------------------------------------------------------------
 
-  const handleSave = useCallback(async () => {
+  /** Saves the questions. Resolves to false if nothing was saved. */
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    // Don't save settings that make a question impossible to answer
+    // (e.g. min above max). Jump to the first one and say what's wrong.
+    const current = questionsRef.current;
+    for (let i = 0; i < current.length; i++) {
+      const q = current[i];
+      const issue = getQuestionSettingsIssues(q.type, q.properties)[0];
+      if (!issue) continue;
+      const number = current
+        .slice(0, i + 1)
+        .filter((item) => !SCREEN_TYPES.includes(item.type)).length;
+      setSelectedIndex(i);
+      toast.error(
+        `Q${number}${q.title ? ` "${q.title}"` : ""}: ${issue.message}`,
+      );
+      return false;
+    }
+
     try {
       setSaving(true);
       const savedQuestions = await saveQuestions(
@@ -469,8 +488,10 @@ export default function FormBuilderPage() {
         setHasDraft(true);
       }
       toast.success("Changes saved");
+      return true;
     } catch {
       toast.error("Failed to save changes");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -693,13 +714,13 @@ export default function FormBuilderPage() {
       setPublishing(true);
       if (formStatus === FormStatus.PUBLISHED && hasDraft) {
         // Publishing draft changes on an already-published form
-        await handleSave();
+        if (!(await handleSave())) return;
         await publishDraftQuestions(formId);
         setHasDraft(false);
         toast.success("Changes published");
       } else if (newStatus === FormStatus.PUBLISHED) {
         // First-time publish: save questions directly then set status
-        await handleSave();
+        if (!(await handleSave())) return;
         await updateForm(formId, { status: newStatus });
         setFormStatus(newStatus);
         toast.success("Form published successfully");
@@ -971,9 +992,7 @@ export default function FormBuilderPage() {
             size="sm"
             disabled={!formSlug}
             onClick={async () => {
-              if (hasUnsavedChanges) {
-                await handleSave();
-              }
+              if (hasUnsavedChanges && !(await handleSave())) return;
               window.open(`/f/${formSlug}?preview=true`, "_blank", "noopener,noreferrer");
             }}
           >

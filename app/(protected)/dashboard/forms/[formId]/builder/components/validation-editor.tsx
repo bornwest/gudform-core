@@ -6,6 +6,11 @@ import { QuestionType } from "@prisma/client";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import {
+  getQuestionSettingsIssues,
+  getSettingsError,
+} from "@/lib/validations/form";
 import type { Question, QuestionProperties } from "./types";
 
 export function ValidationEditor({
@@ -31,6 +36,13 @@ export function ValidationEditor({
   const showNumber = question.type === QuestionType.NUMBER;
 
   if (!showEmail && !showPhone && !showNumber) return null;
+
+  const rangeError = showNumber
+    ? getSettingsError(
+        getQuestionSettingsIssues(question.type, question.properties),
+        "validation",
+      )
+    : undefined;
 
   return (
     <div className="space-y-4">
@@ -131,7 +143,8 @@ export function ValidationEditor({
                   )
                 }
                 placeholder="No min"
-                className="h-8 text-xs"
+                aria-invalid={Boolean(rangeError)}
+                className={cn("h-8 text-xs", rangeError && "border-destructive")}
               />
             </div>
             <div className="space-y-1">
@@ -148,10 +161,14 @@ export function ValidationEditor({
                   )
                 }
                 placeholder="No max"
-                className="h-8 text-xs"
+                aria-invalid={Boolean(rangeError)}
+                className={cn("h-8 text-xs", rangeError && "border-destructive")}
               />
             </div>
           </div>
+          {rangeError && (
+            <p className="text-xs text-destructive">{rangeError}</p>
+          )}
         </div>
       )}
     </div>

@@ -17,6 +17,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+import {
+  getQuestionSettingsIssues,
+  getSettingsError,
+} from "@/lib/validations/form";
+
 import type { Question, QuestionProperties } from "./types";
 import {
   QUESTION_TYPE_GROUPS,
@@ -50,6 +55,19 @@ export function QuestionEditor({
   const formId = params.formId;
   const isRanking = question.properties.ranking === true;
   const isPictureChoice = question.properties.pictureChoice === true;
+  const settingsIssues = getQuestionSettingsIssues(
+    question.type,
+    question.properties,
+  );
+  const choicesError =
+    getSettingsError(settingsIssues, "choices") ??
+    getSettingsError(settingsIssues, "options");
+  const selectionsError =
+    getSettingsError(settingsIssues, "minSelections") ??
+    getSettingsError(settingsIssues, "maxSelections");
+  const scaleError =
+    getSettingsError(settingsIssues, "minValue") ??
+    getSettingsError(settingsIssues, "maxValue");
 
   const updateProperties = (propUpdates: Partial<QuestionProperties>) => {
     // Only pass the updates - parent will merge with current state
@@ -269,6 +287,7 @@ export function QuestionEditor({
                 updateProperties({ choiceImages })
               }
               formId={formId}
+              error={choicesError}
             />
             {question.type === QuestionType.MULTIPLE_CHOICE && (
               <div className="space-y-4">
@@ -321,6 +340,8 @@ export function QuestionEditor({
                       <Input
                         id="min-selections"
                         type="number"
+                        aria-invalid={Boolean(selectionsError)}
+                        className={selectionsError ? "border-destructive" : undefined}
                         min={0}
                         value={question.properties.minSelections ?? ""}
                         onChange={(e) => {
@@ -337,6 +358,8 @@ export function QuestionEditor({
                       <Input
                         id="max-selections"
                         type="number"
+                        aria-invalid={Boolean(selectionsError)}
+                        className={selectionsError ? "border-destructive" : undefined}
                         min={1}
                         value={question.properties.maxSelections ?? ""}
                         onChange={(e) => {
@@ -349,10 +372,16 @@ export function QuestionEditor({
                         placeholder="No limit"
                       />
                     </div>
-                    <p className="col-span-2 text-xs text-muted-foreground">
-                      Set both to the same number to require exactly X of N, for
-                      example 2 of 5.
-                    </p>
+                    {selectionsError ? (
+                      <p className="col-span-2 text-xs text-destructive">
+                        {selectionsError}
+                      </p>
+                    ) : (
+                      <p className="col-span-2 text-xs text-muted-foreground">
+                        Set both to the same number to require exactly X of N,
+                        for example 2 of 5.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -429,6 +458,8 @@ export function QuestionEditor({
                 <Input
                   id="min-value"
                   type="number"
+                  aria-invalid={Boolean(scaleError)}
+                  className={scaleError ? "border-destructive" : undefined}
                   value={question.properties.minValue ?? 1}
                   onChange={(e) =>
                     updateProperties({
@@ -442,15 +473,23 @@ export function QuestionEditor({
                 <Input
                   id="max-value"
                   type="number"
+                  aria-invalid={Boolean(scaleError)}
+                  className={scaleError ? "border-destructive" : undefined}
                   value={question.properties.maxValue ?? 10}
                   onChange={(e) =>
                     updateProperties({
-                      maxValue: parseInt(e.target.value, 10) || 10,
+                      // Keep 0; only fall back to 10 when the field is empty.
+                      maxValue: Number.isNaN(parseInt(e.target.value, 10))
+                        ? 10
+                        : parseInt(e.target.value, 10),
                     })
                   }
                 />
               </div>
             </div>
+            {scaleError && (
+              <p className="text-xs text-destructive">{scaleError}</p>
+            )}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="min-label">Min label</Label>
