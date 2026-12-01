@@ -19,7 +19,11 @@
     iframe.setAttribute("scrolling", "no");
     iframe.title = "GudForm";
 
+    // Only resize for messages from the GudForm origin, sent by this iframe.
+    var formOrigin = new URL(iframe.src).origin;
     window.addEventListener("message", function (event) {
+      if (event.origin !== formOrigin) return;
+      if (event.source !== iframe.contentWindow) return;
       var data = event.data;
       if (!data || data.type !== "gudform:resize") return;
       if (typeof data.height !== "number" || data.height <= 0) return;

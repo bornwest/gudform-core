@@ -46,6 +46,10 @@ If this is useful, **[star the public repo](https://github.com/gudlab/gudform-co
 - **Pasted NUL characters**: the server strips NUL characters (`\u0000`) from answers before saving them, so pasted text with NULs (e.g. copied from a PDF or binary file) no longer makes a submission fail with a 500. This covers submissions, drafts, paid forms, the REST API and MCP. See `stripNulFromAnswers` in `lib/form-response.ts`.
 - **Uploaded file names stay visible**: a file upload question keeps showing the uploaded file's name after the respondent moves to another question and comes back, and after a reload in the same browser. Before, it showed "File uploaded" instead. Answers still only store the file's URL; the names are kept in the form's local draft, so a draft resumed on another device still shows "File uploaded".
 
+### Sharing and embeds
+
+- **Share dialog and embed fixes**: the Share dialog keeps the same height on every tab, so the tab bar no longer moves when you switch tabs. In the Embed tab, the iFrame height is either Auto or a fixed 400, 600 or 800px. Auto adds a script that resizes the iframe to fit the form; a fixed height leaves the script out, so the iframe keeps its size and the form scrolls inside it. Before, every option added the script, so all three heights ended up the same. The resize script in the iFrame snippet and in `public/embed.js` only acts on messages from the GudForm site's origin, and only resizes the iframe that sent them.
+
 ### Responses
 
 - **Partial responses in the list**: a form's responses page and CSV export now include partial responses: answers saved as someone fills in a form they haven't submitted. They're marked "Partial". They still don't count towards a form's response limit. Upstream hid them, though the response count on the same page included them.

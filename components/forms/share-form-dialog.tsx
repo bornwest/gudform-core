@@ -32,6 +32,25 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { getPublicBaseUrl, isPreviewHost } from "@/lib/utils";
 
+type EmbedHeight = "auto" | "compact" | "medium" | "tall";
+
+// Auto starts at 600px and resizes to fit the form. Fixed heights leave out
+// the resize script, so the iframe keeps its size and scrolls inside.
+const EMBED_HEIGHTS: { value: EmbedHeight; label: string; px: number }[] = [
+  { value: "auto", label: "Auto", px: 600 },
+  { value: "compact", label: "400px", px: 400 },
+  { value: "medium", label: "600px", px: 600 },
+  { value: "tall", label: "800px", px: 800 },
+];
+
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+}
+
 interface ShareFormDialogProps {
   formId: string;
   formTitle: string;
@@ -58,7 +77,7 @@ export function ShareFormDialog({
   
   // Embed settings
   const [embedType, setEmbedType] = useState<"iframe" | "script">("iframe");
-  const [embedHeight, setEmbedHeight] = useState<"auto" | "compact" | "tall">("auto");
+  const [embedHeight, setEmbedHeight] = useState<EmbedHeight>("auto");
 
   // Use public base URL for embeds to avoid Vercel preview auth blocking iframes
   const publicBaseUrl = getPublicBaseUrl();
@@ -69,17 +88,30 @@ export function ShareFormDialog({
   const formUrl = `${viewUrl}/f/${slug}`;
   const embedUrl = `${publicBaseUrl}/f/${slug}?embed=1`;
   
-  // Calculate height based on selected preset
-  const heightValue = embedHeight === "compact" ? "400" : embedHeight === "tall" ? "800" : "600";
-  
-  const iframeCode = `<iframe src="${embedUrl}" width="100%" height="${heightValue}" frameborder="0" style="border:none;border-radius:8px;max-width:100%;"></iframe>
+  const heightPx =
+    EMBED_HEIGHTS.find((h) => h.value === embedHeight)?.px ?? 600;
+  const iframeTag = `<iframe src="${embedUrl}" width="100%" height="${heightPx}" frameborder="0" style="border:none;border-radius:8px;max-width:100%;"></iframe>`;
+
+  // Only resize for messages from the GudForm origin, and only the iframe that
+  // sent the message.
+  const iframeCode =
+    embedHeight === "auto"
+      ? `${iframeTag}
 <script>
 window.addEventListener("message", function (e) {
-  if (!e.data || e.data.type !== "gudform:resize") return;
-  var iframe = document.querySelector('iframe[src="${embedUrl}"]');
-  if (iframe) iframe.style.height = Math.max(320, e.data.height) + "px";
+  if (e.origin !== "${originOf(publicBaseUrl)}") return;
+  var d = e.data;
+  if (!d || d.type !== "gudform:resize" || typeof d.height !== "number") return;
+  var frames = document.getElementsByTagName("iframe");
+  for (var i = 0; i < frames.length; i++) {
+    if (frames[i].contentWindow === e.source) {
+      frames[i].style.height = Math.max(320, Math.round(d.height)) + "px";
+      return;
+    }
+  }
 });
-</script>`;
+</script>`
+      : iframeTag;
   const scriptCode = `<div id="gudform-${slug}"></div>\n<script src="${publicBaseUrl}/embed.js" data-form="${slug}"></script>`;
   
   const embedCode = embedType === "iframe" ? iframeCode : scriptCode;
@@ -162,7 +194,7 @@ window.addEventListener("message", function (e) {
   return (
     <Dialog>
       <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="flex h-[min(640px,90vh)] flex-col sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Share Form</DialogTitle>
           <DialogDescription>
@@ -170,8 +202,8 @@ window.addEventListener("message", function (e) {
           </DialogDescription>
         </DialogHeader>
 
-        <Tabs defaultValue={defaultTab} className="mt-4">
-          <TabsList className="grid w-full grid-cols-4">
+        <Tabs defaultValue={defaultTab} className="mt-4 flex min-h-0 flex-1 flex-col">
+          <TabsList className="grid w-full shrink-0 grid-cols-4">
             <TabsTrigger value="link" className="text-xs">
               <Link2 className="mr-1 size-3.5" />
               Link
@@ -191,7 +223,7 @@ window.addEventListener("message", function (e) {
           </TabsList>
 
           {/* Link Tab */}
-          <TabsContent value="link" className="space-y-4">
+          <TabsContent value="link" className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">
             <div className="space-y-2">
               <Label>Form URL</Label>
               <div className="flex gap-2">
@@ -219,7 +251,7 @@ window.addEventListener("message", function (e) {
           </TabsContent>
 
           {/* QR Code Tab */}
-          <TabsContent value="qr" className="space-y-4">
+          <TabsContent value="qr" className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">
             <div
               ref={qrRef}
               className="flex items-center justify-center rounded-lg border bg-white p-6"
@@ -233,7 +265,7 @@ window.addEventListener("message", function (e) {
           </TabsContent>
 
           {/* Social Tab */}
-          <TabsContent value="social" className="space-y-3">
+          <TabsContent value="social" className="-mx-1 min-h-0 flex-1 space-y-3 overflow-y-auto px-1 pb-1">
             {socialLinks.map((social) => (
               <Button
                 key={social.name}
@@ -286,7 +318,7 @@ window.addEventListener("message", function (e) {
           </TabsContent>
 
           {/* Embed Tab */}
-          <TabsContent value="embed" className="space-y-4">
+          <TabsContent value="embed" className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">
             {isOnPreview && (
               <Alert>
                 <AlertCircle className="size-4" />
@@ -323,48 +355,32 @@ window.addEventListener("message", function (e) {
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {embedType === "iframe" 
-                    ? "Fixed-size iframe with auto-resize script" 
+                    ? "Plain iframe you can size yourself"
                     : "Dynamic script embed (recommended)"}
                 </p>
               </div>
               
               {embedType === "iframe" && (
                 <div className="space-y-2">
-                  <Label className="text-sm font-semibold">Initial Height</Label>
+                  <Label className="text-sm font-semibold">Height</Label>
                   <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant={embedHeight === "compact" ? "default" : "outline"}
-                      size="sm"
-                      onClick={() => setEmbedHeight("compact")}
-                      className="flex-1"
-                    >
-                      Compact
-                      <span className="ml-1 text-xs opacity-70">(400px)</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={embedHeight === "auto" ? "default" : "outline"}
-                      size="sm"
-                      onClick={() => setEmbedHeight("auto")}
-                      className="flex-1"
-                    >
-                      Auto
-                      <span className="ml-1 text-xs opacity-70">(600px)</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={embedHeight === "tall" ? "default" : "outline"}
-                      size="sm"
-                      onClick={() => setEmbedHeight("tall")}
-                      className="flex-1"
-                    >
-                      Tall
-                      <span className="ml-1 text-xs opacity-70">(800px)</span>
-                    </Button>
+                    {EMBED_HEIGHTS.map((h) => (
+                      <Button
+                        key={h.value}
+                        type="button"
+                        variant={embedHeight === h.value ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setEmbedHeight(h.value)}
+                        className="flex-1"
+                      >
+                        {h.label}
+                      </Button>
+                    ))}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Height will automatically adjust to fit content
+                    {embedHeight === "auto"
+                      ? "Resizes to fit the form as it changes"
+                      : `Stays ${heightPx}px tall; the form scrolls inside it`}
                   </p>
                 </div>
               )}
