@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { getQuestionSettingsIssues } from "@/lib/validations/form";
 import { SCREEN_TYPES, getQuestionDisplayMeta } from "./constants";
 import type { Question } from "./types";
 
@@ -46,6 +47,8 @@ export function SidebarQuestionItem({
   canDelete?: boolean;
 }) {
   const meta = getQuestionDisplayMeta(question);
+  const hasSettingsError =
+    getQuestionSettingsIssues(question.type, question.properties).length > 0;
   const Icon = meta.icon;
   const isScreen = SCREEN_TYPES.includes(question.type);
 
@@ -78,7 +81,12 @@ export function SidebarQuestionItem({
           )}
           {question.title || meta.label}
         </p>
-        <p className="truncate text-xs text-muted-foreground">{meta.label}</p>
+        <p className="truncate text-xs text-muted-foreground">
+          {meta.label}
+          {hasSettingsError && (
+            <span className="text-destructive"> · Needs fixing</span>
+          )}
+        </p>
 
         {/* Action buttons inline below text on hover */}
         <div className="mt-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">

@@ -15,6 +15,7 @@ export function ChoiceEditor({
   choiceImages,
   onImagesChange,
   formId,
+  error,
 }: {
   choices: string[];
   onChange: (choices: string[]) => void;
@@ -22,6 +23,8 @@ export function ChoiceEditor({
   choiceImages?: (string | null)[];
   onImagesChange?: (images: (string | null)[]) => void;
   formId?: string;
+  /** A problem with the choices as a whole, e.g. a blank option. */
+  error?: string;
 }) {
   const images = choiceImages ?? choices.map(() => "");
   const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
@@ -159,6 +162,7 @@ export function ChoiceEditor({
           </div>
         ))}
       </div>
+      {error && <p className="text-xs text-destructive">{error}</p>}
       <Button
         type="button"
         variant="outline"

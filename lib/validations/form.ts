@@ -230,6 +230,155 @@ export const updateFormSchema = z.object({
   responseLimit: z.number().int().positive().optional().nullable(),
 });
 
+// ---------------------------------------------------------------------------
+// Question settings
+// ---------------------------------------------------------------------------
+// Per-type rules for a question's `properties`. They only check the settings
+// that, when wrong, make a question impossible to answer (e.g. min > max).
+// Unknown keys pass through and the saved properties are never rewritten.
+
+const optionalNumber = z.number().finite().nullable().optional();
+const optionalInt = z.number().int().nullable().optional();
+
+const numberPropertiesSchema = z
+  .object({
+    validation: z
+      .object({ min: optionalNumber, max: optionalNumber })
+      .passthrough()
+      .nullable()
+      .optional(),
+  })
+  .passthrough()
+  .superRefine((props, ctx) => {
+    const min = props.validation?.min;
+    const max = props.validation?.max;
+    if (min != null && max != null && min > max) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["validation", "max"],
+        message: "Minimum must be less than or equal to maximum",
+      });
+    }
+  });
+
+const scalePropertiesSchema = z
+  .object({ minValue: optionalInt, maxValue: optionalInt })
+  .passthrough()
+  .superRefine((props, ctx) => {
+    // Same defaults as the renderer and validateAnswers.
+    const min = props.minValue ?? 1;
+    const max = props.maxValue ?? 10;
+    if (min > max) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["maxValue"],
+        message: "Min value must be less than or equal to max value",
+      });
+    }
+  });
+
+const choicePropertiesSchema = (type: "MULTIPLE_CHOICE" | "DROPDOWN") =>
+  z
+    .object({
+      choices: z.array(z.string()).optional(),
+      options: z.array(z.string()).optional(),
+      allowMultiple: z.boolean().nullable().optional(),
+      allowOther: z.boolean().nullable().optional(),
+      ranking: z.boolean().nullable().optional(),
+      minSelections: z.number().int().min(0).nullable().optional(),
+      maxSelections: z
+        .number()
+        .int()
+        .min(1, "Maximum selections must be at least 1")
+        .nullable()
+        .optional(),
+    })
+    .passthrough()
+    .superRefine((props, ctx) => {
+      // Older questions store their choices under `options`.
+      const key = props.choices ? "choices" : "options";
+      const choices = props.choices ?? props.options ?? [];
+
+      if (choices.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Add at least one option",
+        });
+        return;
+      }
+      if (choices.some((c) => c.trim() === "")) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Options can't be blank",
+        });
+      } else if (new Set(choices.map((c) => c.trim())).size !== choices.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "Options must be different from each other",
+        });
+      }
+
+      // Selection limits only apply to multi-select multiple choice.
+      if (
+        type !== "MULTIPLE_CHOICE" ||
+        props.allowMultiple !== true ||
+        props.ranking === true
+      ) {
+        return;
+      }
+      const min = props.minSelections;
+      const max = props.maxSelections;
+      if (min != null && max != null && min > max) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["maxSelections"],
+          message:
+            "Minimum selections must be less than or equal to maximum selections",
+        });
+      }
+      // "Other" counts as one more option a respondent can pick.
+      const available = choices.length + (props.allowOther === true ? 1 : 0);
+      if (min != null && min > available) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["minSelections"],
+          message: `Minimum selections can't be more than the number of options (${available})`,
+        });
+      }
+    });
+
+const questionPropertiesSchemas: Partial<Record<string, z.ZodTypeAny>> = {
+  NUMBER: numberPropertiesSchema,
+  SCALE: scalePropertiesSchema,
+  MULTIPLE_CHOICE: choicePropertiesSchema("MULTIPLE_CHOICE"),
+  DROPDOWN: choicePropertiesSchema("DROPDOWN"),
+};
+
+/**
+ * Problems with a question's settings, from the per-type schema above.
+ * Paths are relative to `properties`, e.g. ["validation", "max"].
+ */
+export function getQuestionSettingsIssues(
+  type: string,
+  properties: unknown,
+): z.ZodIssue[] {
+  const schema = questionPropertiesSchemas[type];
+  if (!schema) return [];
+  const result = schema.safeParse(properties ?? {});
+  return result.success ? [] : result.error.issues;
+}
+
+/** The first settings error under `key` (e.g. "minSelections"), if any. */
+export function getSettingsError(
+  issues: z.ZodIssue[],
+  key: string,
+): string | undefined {
+  return issues.find((issue) => issue.path[0] === key)?.message;
+}
+
 export const questionSchema = z.object({
   id: z.string().optional(),
   type: z.enum([
@@ -276,6 +425,14 @@ export const questionSchema = z.object({
       }),
     )
     .optional(),
+}).superRefine((q, ctx) => {
+  for (const issue of getQuestionSettingsIssues(q.type, q.properties)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["properties", ...issue.path],
+      message: issue.message,
+    });
+  }
 });
 
 export const saveQuestionsSchema = z.object({
