@@ -214,6 +214,7 @@ export default function FormBuilderPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [notifyOnResponse, setNotifyOnResponse] = useState(true);
   const [collectIpAddress, setCollectIpAddress] = useState(false);
+  const [anonymous, setAnonymous] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [autoResponderEnabled, setAutoResponderEnabled] = useState(false);
@@ -288,6 +289,7 @@ export default function FormBuilderPage() {
       setDisplayMode((form.displayMode as "conversational" | "classic") || "conversational");
       setNotifyOnResponse(form.notifyOnResponse);
       setCollectIpAddress(form.collectIpAddress);
+      setAnonymous(form.anonymous);
       setWebhookUrl(form.webhookUrl || "");
       setWebhookSecret(form.webhookSecret || "");
       setAutoResponderEnabled(form.autoResponderEnabled);
@@ -1531,8 +1533,8 @@ export default function FormBuilderPage() {
             {!isOwner ? (
               <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
                 Only the form owner and team admins can change the form URL,
-                what happens after submission, notifications, IP address
-                collection, webhooks, auto-responder and payment settings.
+                what happens after submission, notifications, privacy,
+                webhooks, auto-responder and payment settings.
               </p>
             ) : (
               <>
@@ -1697,6 +1699,31 @@ export default function FormBuilderPage() {
               </Label>
               <div className="flex items-center justify-between gap-4">
                 <div>
+                  <p className="text-sm font-medium">Anonymous responses</p>
+                  <p className="text-xs text-muted-foreground">
+                    Don&apos;t store respondents&apos; IP address, browser or
+                    referring page, and don&apos;t load Google Tag Manager.
+                    Submission times are still recorded.
+                  </p>
+                </div>
+                <Switch
+                  checked={anonymous}
+                  onCheckedChange={async (checked) => {
+                    const previousCollectIp = collectIpAddress;
+                    setAnonymous(checked);
+                    if (checked) setCollectIpAddress(false);
+                    try {
+                      await updateForm(formId, { anonymous: checked });
+                    } catch {
+                      setAnonymous(!checked);
+                      setCollectIpAddress(previousCollectIp);
+                      toast.error("Failed to update anonymous responses");
+                    }
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
                   <p className="text-sm font-medium">Collect IP addresses</p>
                   <p className="text-xs text-muted-foreground">
                     Collect and store submitter IP addresses for analytics,
@@ -1706,6 +1733,7 @@ export default function FormBuilderPage() {
                 </div>
                 <Switch
                   checked={collectIpAddress}
+                  disabled={anonymous}
                   onCheckedChange={async (checked) => {
                     setCollectIpAddress(checked);
                     try {

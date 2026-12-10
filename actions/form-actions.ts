@@ -231,6 +231,7 @@ export async function updateForm(
     responseLimit?: number | null;
     closedMessage?: string;
     collectIpAddress?: boolean;
+    anonymous?: boolean;
     paymentEnabled?: boolean;
     paymentAmount?: number;
     paymentCurrency?: string;
@@ -291,6 +292,10 @@ export async function updateForm(
   if (data.redirectUrl === "") updateData.redirectUrl = null;
   if (data.closedMessage !== undefined) {
     updateData.closedMessage = data.closedMessage.trim() || null;
+  }
+  // An anonymous form never collects IP addresses.
+  if (data.anonymous === true || (form.anonymous && data.anonymous !== false)) {
+    updateData.collectIpAddress = false;
   }
 
   // Features follow the form owner's plan, not a team member's.
@@ -419,6 +424,7 @@ export async function duplicateForm(formId: string) {
           themeColor: original.themeColor,
           backgroundColor: original.backgroundColor,
           showProgressBar: original.showProgressBar,
+          anonymous: original.anonymous,
           paymentEnabled: original.paymentEnabled,
           paymentAmount: original.paymentAmount,
           paymentCurrency: original.paymentCurrency,

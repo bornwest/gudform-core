@@ -76,18 +76,26 @@ export default async function PublicFormPage({
     notFound();
   }
 
-  // Track form view (non-preview only, fire-and-forget)
+  // Track form view (non-preview only, fire-and-forget). Anonymous forms
+  // still count the view but store nothing about the visitor.
   if (!isPreview) {
     const headersList = await headers();
-    recordFormView(form.id, {
-      ipAddress: headersList.get("x-forwarded-for")?.split(",")[0] ?? undefined,
-      userAgent: headersList.get("user-agent") ?? undefined,
-      referrer: headersList.get("referer") ?? undefined,
-    }).catch(() => {});
+    recordFormView(
+      form.id,
+      form.anonymous
+        ? undefined
+        : {
+            ipAddress:
+              headersList.get("x-forwarded-for")?.split(",")[0] ?? undefined,
+            userAgent: headersList.get("user-agent") ?? undefined,
+            referrer: headersList.get("referer") ?? undefined,
+          },
+    ).catch(() => {});
   }
 
-  // GTM runs on the live form only, never in preview.
-  const gtmContainerId = isPreview ? null : await getGtmContainerId();
+  // GTM runs on the live form only, never in preview or on anonymous forms.
+  const gtmContainerId =
+    isPreview || form.anonymous ? null : await getGtmContainerId();
 
   const formData = {
     id: form.id,

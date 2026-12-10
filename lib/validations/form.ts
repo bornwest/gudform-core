@@ -226,6 +226,7 @@ export const updateFormSchema = z.object({
     .or(z.literal("")),
   notifyOnResponse: z.boolean().optional(),
   collectIpAddress: z.boolean().optional(),
+  anonymous: z.boolean().optional(),
   closeDate: z.string().datetime().optional().nullable(),
   responseLimit: z.number().int().positive().optional().nullable(),
 });

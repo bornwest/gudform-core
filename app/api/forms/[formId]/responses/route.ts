@@ -51,11 +51,15 @@ export async function POST(
       data: {
         formId,
         completedAt: new Date(),
-        ipAddress: form.collectIpAddress
-          ? (getRequestIp(req.headers) ?? null)
-          : null,
-        userAgent: req.headers.get("user-agent") || null,
-        referrer: req.headers.get("referer") || null,
+        // Anonymous forms store nothing about the request.
+        ipAddress:
+          form.collectIpAddress && !form.anonymous
+            ? (getRequestIp(req.headers) ?? null)
+            : null,
+        userAgent: form.anonymous
+          ? null
+          : req.headers.get("user-agent") || null,
+        referrer: form.anonymous ? null : req.headers.get("referer") || null,
         answers: {
           create: answers.map(
             (a: { questionId: string; value: string }) => ({

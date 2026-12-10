@@ -165,6 +165,9 @@ model Form {
   responseLimit   Int?
   closedMessage   String?       @db.Text
   collectIpAddress Boolean      @default(false)
+  // Anonymous forms store no IP, user agent or referrer on responses or
+  // views, and don't load Google Tag Manager.
+  anonymous        Boolean      @default(false)
 
   webhookUrl           String?
   webhookSecret        String?

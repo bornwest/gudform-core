@@ -36,6 +36,24 @@ function stripNulFromMetadata(
   };
 }
 
+/**
+ * The request details a response may store. Anonymous forms store none;
+ * other forms store the IP only when collectIpAddress is on.
+ */
+function storedRequestDetails(
+  form: { anonymous: boolean; collectIpAddress: boolean },
+  metadata?: FormResponseMetadata,
+) {
+  if (form.anonymous) {
+    return { ipAddress: null, userAgent: null, referrer: null };
+  }
+  return {
+    ipAddress: form.collectIpAddress ? (metadata?.ipAddress ?? null) : null,
+    userAgent: metadata?.userAgent,
+    referrer: metadata?.referrer,
+  };
+}
+
 export async function createPendingPaymentResponse(
   formId: string,
   answers: { questionId: string; value: string }[],
@@ -121,9 +139,7 @@ export async function createPendingPaymentResponse(
       data: {
         formId,
         formVersionId: form.formVersions[0]?.id ?? null,
-        ipAddress: form.collectIpAddress ? metadata?.ipAddress : null,
-        userAgent: metadata?.userAgent,
-        referrer: metadata?.referrer,
+        ...storedRequestDetails(form, metadata),
         paymentStatus: "PENDING",
         paymentAmount: resolvedAmount,
         paymentCurrency: form.paymentCurrency,
@@ -210,7 +226,7 @@ export async function createCompletedFormResponse(
 
   if (!form) throw new Error("Form not found");
 
-  const ipAddress = form.collectIpAddress ? (metadata?.ipAddress ?? null) : null;
+  const requestDetails = storedRequestDetails(form, metadata);
 
   if (options?.partial) {
     // In-progress import: like a saved draft, so no required-field validation,
@@ -226,9 +242,7 @@ export async function createCompletedFormResponse(
         formVersionId: form.formVersions[0]?.id ?? null,
         startedAt: options.startedAt,
         completedAt: null,
-        ipAddress,
-        userAgent: metadata?.userAgent,
-        referrer: metadata?.referrer,
+        ...requestDetails,
         answers: {
           create: answers.map((a) => ({
             questionId: a.questionId,
@@ -274,9 +288,7 @@ export async function createCompletedFormResponse(
             formVersionId: form.formVersions[0]?.id ?? null,
             completedAt,
             resumeToken: null,
-            ipAddress,
-            userAgent: metadata.userAgent,
-            referrer: metadata.referrer,
+            ...requestDetails,
             answers: {
               create: answers.map((a) => ({
                 questionId: a.questionId,
@@ -294,9 +306,7 @@ export async function createCompletedFormResponse(
         formVersionId: form.formVersions[0]?.id ?? null,
         startedAt: options?.startedAt,
         completedAt,
-        ipAddress,
-        userAgent: metadata?.userAgent,
-        referrer: metadata?.referrer,
+        ...requestDetails,
         answers: {
           create: answers.map((a) => ({
             questionId: a.questionId,
@@ -332,9 +342,10 @@ export async function upsertFormDraft(
       id: true,
       status: true,
       collectIpAddress: true,
+      anonymous: true,
       questions: {
         where: { deletedAt: null },
-        select: { id: true } 
+        select: { id: true }
       },
     },
   });
@@ -343,7 +354,7 @@ export async function upsertFormDraft(
 
   const allowed = new Set(form.questions.map((question) => question.id));
   const filtered = answers.filter((answer) => allowed.has(answer.questionId));
-  const ipAddress = form.collectIpAddress ? (requestIp ?? null) : null;
+  const { ipAddress } = storedRequestDetails(form, { ipAddress: requestIp });
 
   if (resumeToken) {
     const existing = await prisma.formResponse.findFirst({

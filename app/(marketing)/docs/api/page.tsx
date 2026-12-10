@@ -435,6 +435,12 @@ export default function ApiReferencePage() {
             required: false,
             desc: "Store submitter IP addresses with responses",
           },
+          {
+            name: "anonymous",
+            type: "boolean",
+            required: false,
+            desc: "Store no IP address, user agent or referrer with responses or views, and skip Google Tag Manager. Turns collectIpAddress off.",
+          },
         ]}
       />
 
