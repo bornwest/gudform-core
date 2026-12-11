@@ -173,6 +173,11 @@ export type ResponseTimingOptions = {
   startedAt?: Date;
   completedAt?: Date;
   partial?: boolean;
+  /**
+   * Entered by a form admin for a name nobody picked (the "By name" view):
+   * not held back by the form's response limit, which is for the public.
+   */
+  skipResponseLimit?: boolean;
 };
 
 export function parseResponseTiming(
@@ -274,7 +279,7 @@ export async function createCompletedFormResponse(
     throw new Error(answerValidation.errors[0]);
   }
 
-  const responseLimit = form.responseLimit;
+  const responseLimit = options?.skipResponseLimit ? null : form.responseLimit;
   const formVersionId = form.formVersions[0]?.id ?? null;
 
   // Saves the response: finishes the respondent's draft if there is one,
