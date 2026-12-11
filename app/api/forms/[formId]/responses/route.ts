@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { prisma } from "@/lib/db";
 import { stripNulFromAnswers } from "@/lib/form-response";
+import { claimGroupOptions, OptionTakenError } from "@/lib/group-choices";
 import { COUNTABLE_RESPONSE_WHERE } from "@/lib/response-counts";
 import { getRequestIp } from "@/lib/request-ip";
 
@@ -21,7 +22,9 @@ export async function POST(
       where: { id: formId, status: "PUBLISHED" },
       include: {
         user: { select: { email: true, name: true } },
-        questions: { select: { id: true, type: true, title: true } },
+        questions: {
+          select: { id: true, type: true, title: true, properties: true },
+        },
       },
     });
 
@@ -47,28 +50,39 @@ export async function POST(
       }
     }
 
-    const response = await prisma.formResponse.create({
-      data: {
-        formId,
-        completedAt: new Date(),
-        // Anonymous forms store nothing about the request.
-        ipAddress:
-          form.collectIpAddress && !form.anonymous
-            ? (getRequestIp(req.headers) ?? null)
-            : null,
-        userAgent: form.anonymous
-          ? null
-          : req.headers.get("user-agent") || null,
-        referrer: form.anonymous ? null : req.headers.get("referer") || null,
-        answers: {
-          create: answers.map(
-            (a: { questionId: string; value: string }) => ({
-              questionId: a.questionId,
-              value: a.value,
-            }),
-          ),
+    const response = await prisma.$transaction(async (tx) => {
+      const created = await tx.formResponse.create({
+        data: {
+          formId,
+          completedAt: new Date(),
+          // Anonymous forms store nothing about the request.
+          ipAddress:
+            form.collectIpAddress && !form.anonymous
+              ? (getRequestIp(req.headers) ?? null)
+              : null,
+          userAgent: form.anonymous
+            ? null
+            : req.headers.get("user-agent") || null,
+          referrer: form.anonymous ? null : req.headers.get("referer") || null,
+          answers: {
+            create: answers.map(
+              (a: { questionId: string; value: string }) => ({
+                questionId: a.questionId,
+                value: a.value,
+              }),
+            ),
+          },
         },
-      },
+      });
+      // Group dropdowns where each name can be picked once.
+      await claimGroupOptions(
+        tx,
+        { id: formId, userId: form.userId },
+        form.questions,
+        answers,
+        created.id,
+      );
+      return created;
     });
 
     // Fire-and-forget post-submission actions (notifications, webhooks, integrations)
@@ -79,6 +93,12 @@ export async function POST(
 
     return NextResponse.json({ id: response.id });
   } catch (error) {
+    if (error instanceof OptionTakenError) {
+      return NextResponse.json(
+        { error: error.message, questionId: error.questionId },
+        { status: 409 },
+      );
+    }
     console.error("Error submitting response:", error);
     return NextResponse.json(
       { error: "Failed to submit response" },

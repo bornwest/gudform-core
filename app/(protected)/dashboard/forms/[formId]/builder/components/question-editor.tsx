@@ -27,6 +27,7 @@ import {
   getQuestionDisplayMeta,
 } from "./constants";
 import { ChoiceEditor } from "./choice-editor";
+import { GroupSourceEditor } from "./group-source-editor";
 import { ValidationEditor } from "./validation-editor";
 import { LogicEditor } from "./logic-editor";
 import { ScreenFormatEditor } from "./screen-format-editor";
@@ -50,6 +51,9 @@ export function QuestionEditor({
   const formId = params.formId;
   const isRanking = question.properties.ranking === true;
   const isPictureChoice = question.properties.pictureChoice === true;
+  const usesGroup =
+    question.type === QuestionType.DROPDOWN &&
+    typeof question.properties.groupId === "string";
 
   const updateProperties = (propUpdates: Partial<QuestionProperties>) => {
     // Only pass the updates - parent will merge with current state
@@ -257,8 +261,17 @@ export function QuestionEditor({
           </div>
         )}
 
+        {/* Dropdowns can take their options from a group */}
+        {question.type === QuestionType.DROPDOWN && (
+          <GroupSourceEditor
+            formId={formId}
+            properties={question.properties}
+            onChange={updateProperties}
+          />
+        )}
+
         {/* Choices (Multiple Choice / Dropdown) */}
-        {showChoices && (
+        {showChoices && !usesGroup && (
           <>
             <ChoiceEditor
               choices={getChoicesOrOptions()}

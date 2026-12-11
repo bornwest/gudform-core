@@ -28,6 +28,11 @@ import {
   type FormResponseMetadata,
 } from "@/lib/form-response";
 import { requireTurnstileForPublicSubmit } from "@/lib/turnstile";
+import {
+  hasNoNamesLeft,
+  OptionTakenError,
+  withGroupChoices,
+} from "@/lib/group-choices";
 import { getEffectivePlanConfig } from "@/lib/subscription";
 import { assertPlanFeature } from "@/lib/plan-gates";
 import { isSaasEdition } from "@/config/edition";
@@ -945,7 +950,7 @@ export async function getPreviewForm(slug: string) {
     const draft = form.draftQuestions as any[];
     return {
       ...form,
-      questions: draft.map((q, i) => ({
+      questions: await withGroupChoices(form, draft.map((q, i) => ({
         id: q.id,
         formId: form.id,
         order: q.order ?? i,
@@ -957,11 +962,16 @@ export async function getPreviewForm(slug: string) {
         logic: q.logic ?? [],
         createdAt: form.createdAt,
         updatedAt: form.updatedAt,
-      })),
+      })), { hideTaken: true }),
     };
   }
 
-  return form;
+  return {
+    ...form,
+    questions: await withGroupChoices(form, form.questions, {
+      hideTaken: true,
+    }),
+  };
 }
 
 // Public actions (no auth required)
@@ -969,9 +979,9 @@ export async function getPublicForm(slug: string) {
   const form = await prisma.form.findFirst({
     where: { slug, status: "PUBLISHED" },
     include: {
-      questions: { 
+      questions: {
         where: { deletedAt: null },
-        orderBy: { order: "asc" } 
+        orderBy: { order: "asc" }
       },
     },
   });
@@ -979,12 +989,22 @@ export async function getPublicForm(slug: string) {
   if (!form) return null;
   if (await hasReachedCloseCondition(form)) return null;
 
-  return form;
+  // Group dropdowns show the group's names, minus any already taken.
+  return {
+    ...form,
+    questions: await withGroupChoices(form, form.questions, {
+      hideTaken: true,
+    }),
+  };
 }
 
-/** True once a published form has passed its close date or response limit. */
+/**
+ * True once a published form has passed its close date or response limit,
+ * or a required one-per-name dropdown has no names left.
+ */
 async function hasReachedCloseCondition(form: {
   id: string;
+  userId: string;
   closeDate: Date | null;
   responseLimit: number | null;
 }): Promise<boolean> {
@@ -995,6 +1015,7 @@ async function hasReachedCloseCondition(form: {
     });
     if (responseCount >= form.responseLimit) return true;
   }
+  if (await hasNoNamesLeft(form)) return true;
   return false;
 }
 
@@ -1009,6 +1030,7 @@ export async function getClosedPublicForm(slug: string) {
     where: { slug, status: { in: ["PUBLISHED", "CLOSED"] } },
     select: {
       id: true,
+      userId: true,
       title: true,
       status: true,
       themeMode: true,
@@ -1045,17 +1067,31 @@ export async function createPendingResponse(
   );
 }
 
+/**
+ * Saves a respondent's answers. A name taken by someone else first (on a
+ * one-per-name dropdown) comes back as { error, questionId } rather than a
+ * thrown error, because thrown server action errors are masked in
+ * production and the respondent needs to know to pick another name.
+ */
 export async function submitFormResponse(
   formId: string,
   answers: { questionId: string; value: string }[],
   metadata?: FormResponseMetadata,
-) {
+): Promise<{ id: string } | { error: string; questionId: string }> {
   await requireTurnstileForPublicSubmit(metadata?.turnstileToken);
-  return createCompletedFormResponse(
-    formId,
-    answers,
-    await withRequestIp(metadata),
-  );
+  try {
+    const response = await createCompletedFormResponse(
+      formId,
+      answers,
+      await withRequestIp(metadata),
+    );
+    return { id: response.id };
+  } catch (error) {
+    if (error instanceof OptionTakenError) {
+      return { error: error.message, questionId: error.questionId };
+    }
+    throw error;
+  }
 }
 
 export async function saveFormDraft(

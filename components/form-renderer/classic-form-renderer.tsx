@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Check, Star } from "lucide-react";
 import { toast } from "sonner";
 
@@ -136,6 +137,7 @@ export function ClassicFormRenderer({
   >(null);
   const resumeTokenRef = useRef<string | null>(null);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const router = useRouter();
 
   const questions = form.questions;
   const answerableQuestions = useMemo(
@@ -403,7 +405,7 @@ export function ClassicFormRenderer({
         await executePaymentFlow(answerPayload);
       } else {
         const turnstileToken = await getTurnstileToken();
-        await submitFormResponse(form.id, answerPayload, {
+        const result = await submitFormResponse(form.id, answerPayload, {
           userAgent:
             typeof navigator !== "undefined" ? navigator.userAgent : undefined,
           referrer:
@@ -411,6 +413,18 @@ export function ClassicFormRenderer({
           turnstileToken,
           resumeToken: resumeTokenRef.current || undefined,
         });
+        if ("error" in result) {
+          // Someone else took this name first. Clear it and reload the page
+          // data so it drops out of the list; other answers stay.
+          toast.error(result.error);
+          setAnswers((prev) => {
+            const next = { ...prev };
+            delete next[result.questionId];
+            return next;
+          });
+          router.refresh();
+          return;
+        }
         window.localStorage.removeItem(`gudform:draft:${form.id}`);
         resumeTokenRef.current = null;
         setSubmitted(true);

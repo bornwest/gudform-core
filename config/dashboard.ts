@@ -8,6 +8,7 @@ export const sidebarLinks: SidebarNavItem[] = [
     items: [
       { href: "/dashboard", icon: "dashboard", title: "My Forms" },
       { href: "/dashboard/collections", icon: "package", title: "Collections" },
+      { href: "/dashboard/groups", icon: "list", title: "Groups" },
       { href: "/dashboard/teams", icon: "users", title: "Teams" },
       {
         href: "/admin",
