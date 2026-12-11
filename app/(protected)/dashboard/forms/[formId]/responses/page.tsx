@@ -146,6 +146,10 @@ export default function FormResponsesPage() {
         ]);
         setResponses(responsesData);
         setAnalytics(analyticsData);
+        // Forms with a one-per-name group question open on the "By name" view.
+        if (analyticsData.questions.some(isOnePerNameQuestion)) {
+          setResponsesView("byName");
+        }
         if (formData) {
           setFormSlug(formData.slug);
           setFormTitle(formData.title);
