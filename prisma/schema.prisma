@@ -169,6 +169,10 @@ model Form {
   // Anonymous forms store no IP, user agent or referrer on responses or
   // views, and don't load Google Tag Manager.
   anonymous        Boolean      @default(false)
+  // After submitting, a browser gets a cookie and sees "already responded"
+  // instead of the form. A light check: another browser or a private
+  // window gets past it.
+  oneResponsePerBrowser Boolean @default(false)
 
   webhookUrl           String?
   webhookSecret        String?

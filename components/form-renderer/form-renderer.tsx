@@ -10,6 +10,8 @@ import {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
+
+import { markResponded } from "./mark-responded";
 import {
   createPendingResponse,
   loadFormDraft,
@@ -2109,6 +2111,19 @@ export function FormRenderer({
     [router, questions, currentIndex, transitionTo],
   );
 
+  // This browser already responded to a "One response per browser" form
+  // (e.g. in another tab). Drop the local draft and reload: the page then
+  // shows "already responded" instead of the form.
+  const handleAlreadyResponded = useCallback(
+    (error: string) => {
+      toast.error(error);
+      setSubmitting(false);
+      window.localStorage.removeItem(`gudform:draft:${form.id}`);
+      router.refresh();
+    },
+    [router, form.id],
+  );
+
   // Handle payment flow with selected option IDs
   const executePaymentFlow = useCallback(
     async (
@@ -2130,6 +2145,7 @@ export function FormRenderer({
         meta,
         selectedOptionIds,
       );
+      markResponded(form.id, pendingResponse.id);
 
       const res = await fetch(`/f/${form.slug}/payment`, {
         method: "POST",
@@ -2204,10 +2220,15 @@ export function FormRenderer({
           turnstileToken,
           resumeToken: resumeTokenRef.current || undefined,
         });
+        if ("alreadyResponded" in result) {
+          handleAlreadyResponded(result.error);
+          return;
+        }
         if ("error" in result) {
           handleOptionTaken(result);
           return;
         }
+        markResponded(form.id, result.id);
         window.localStorage.removeItem(`gudform:draft:${form.id}`);
         resumeTokenRef.current = null;
         setSubmitted(true);
@@ -2230,6 +2251,7 @@ export function FormRenderer({
     isPreview,
     executePaymentFlow,
     handleOptionTaken,
+    handleAlreadyResponded,
   ]);
 
   // Go to next question (with conditional logic evaluation)
@@ -2311,10 +2333,15 @@ export function FormRenderer({
             turnstileToken,
             resumeToken: resumeTokenRef.current || undefined,
           });
+          if ("alreadyResponded" in result) {
+            handleAlreadyResponded(result.error);
+            return;
+          }
           if ("error" in result) {
             handleOptionTaken(result);
             return;
           }
+          markResponded(form.id, result.id);
           window.localStorage.removeItem(`gudform:draft:${form.id}`);
           resumeTokenRef.current = null;
           setSubmitted(true);
@@ -2364,6 +2391,7 @@ export function FormRenderer({
     transitionTo,
     executePaymentFlow,
     handleOptionTaken,
+    handleAlreadyResponded,
   ]);
 
   // Go to previous question (using navigation history stack)

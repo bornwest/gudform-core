@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { FormStatus, FormThemeMode, Prisma, QuestionType } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
@@ -28,6 +28,10 @@ import {
   type FormResponseMetadata,
 } from "@/lib/form-response";
 import { requireTurnstileForPublicSubmit } from "@/lib/turnstile";
+import {
+  ALREADY_RESPONDED_MESSAGE,
+  respondedCookieName,
+} from "@/lib/responded-cookie";
 import {
   hasNoNamesLeft,
   OptionTakenError,
@@ -237,6 +241,7 @@ export async function updateForm(
     closedMessage?: string;
     collectIpAddress?: boolean;
     anonymous?: boolean;
+    oneResponsePerBrowser?: boolean;
     paymentEnabled?: boolean;
     paymentAmount?: number;
     paymentCurrency?: string;
@@ -430,6 +435,7 @@ export async function duplicateForm(formId: string) {
           backgroundColor: original.backgroundColor,
           showProgressBar: original.showProgressBar,
           anonymous: original.anonymous,
+          oneResponsePerBrowser: original.oneResponsePerBrowser,
           paymentEnabled: original.paymentEnabled,
           paymentAmount: original.paymentAmount,
           paymentCurrency: original.paymentCurrency,
@@ -1059,6 +1065,10 @@ export async function createPendingResponse(
   selectedOptionIds?: string[],
 ) {
   await requireTurnstileForPublicSubmit(metadata?.turnstileToken);
+  const onePerBrowser = await usesOneResponsePerBrowser(formId);
+  if (onePerBrowser && (await hasRespondedCookie(formId))) {
+    throw new Error(ALREADY_RESPONDED_MESSAGE);
+  }
   return createPendingPaymentResponse(
     formId,
     answers,
@@ -1067,18 +1077,44 @@ export async function createPendingResponse(
   );
 }
 
+async function usesOneResponsePerBrowser(formId: string): Promise<boolean> {
+  const form = await prisma.form.findUnique({
+    where: { id: formId },
+    select: { oneResponsePerBrowser: true },
+  });
+  return form?.oneResponsePerBrowser === true;
+}
+
+// The cookie is only read here. It's set by /api/forms/<id>/responded, which
+// the form calls after submitting: setting a cookie in a server action would
+// make Next.js re-render the page and replace the thank-you screen.
+async function hasRespondedCookie(formId: string): Promise<boolean> {
+  return (await cookies()).has(respondedCookieName(formId));
+}
+
 /**
- * Saves a respondent's answers. A name taken by someone else first (on a
- * one-per-name dropdown) comes back as { error, questionId } rather than a
- * thrown error, because thrown server action errors are masked in
- * production and the respondent needs to know to pick another name.
+ * Saves a respondent's answers. Two refusals come back as values rather
+ * than thrown errors, because thrown server action errors are masked in
+ * production and the respondent needs to know what happened:
+ * - { error, questionId }: someone else took the name they picked on a
+ *   one-per-name dropdown first.
+ * - { error, alreadyResponded }: this browser already responded to a form
+ *   with "One response per browser" on.
  */
 export async function submitFormResponse(
   formId: string,
   answers: { questionId: string; value: string }[],
   metadata?: FormResponseMetadata,
-): Promise<{ id: string } | { error: string; questionId: string }> {
+): Promise<
+  | { id: string }
+  | { error: string; questionId: string }
+  | { error: string; alreadyResponded: true }
+> {
   await requireTurnstileForPublicSubmit(metadata?.turnstileToken);
+  const onePerBrowser = await usesOneResponsePerBrowser(formId);
+  if (onePerBrowser && (await hasRespondedCookie(formId))) {
+    return { error: ALREADY_RESPONDED_MESSAGE, alreadyResponded: true };
+  }
   try {
     const response = await createCompletedFormResponse(
       formId,

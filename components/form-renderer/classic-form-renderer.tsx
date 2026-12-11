@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+
+import { markResponded } from "./mark-responded";
 import { Check, Star } from "lucide-react";
 import { toast } from "sonner";
 
@@ -344,6 +346,7 @@ export function ClassicFormRenderer({
       meta,
       selectedOptionIds,
     );
+    markResponded(form.id, pendingResponse.id);
 
     const res = await fetch(`/f/${form.slug}/payment`, {
       method: "POST",
@@ -413,6 +416,13 @@ export function ClassicFormRenderer({
           turnstileToken,
           resumeToken: resumeTokenRef.current || undefined,
         });
+        if ("alreadyResponded" in result) {
+          // Responded already in this browser; the reloaded page says so.
+          toast.error(result.error);
+          window.localStorage.removeItem(`gudform:draft:${form.id}`);
+          router.refresh();
+          return;
+        }
         if ("error" in result) {
           // Someone else took this name first. Clear it and reload the page
           // data so it drops out of the list; other answers stay.
@@ -425,6 +435,7 @@ export function ClassicFormRenderer({
           router.refresh();
           return;
         }
+        markResponded(form.id, result.id);
         window.localStorage.removeItem(`gudform:draft:${form.id}`);
         resumeTokenRef.current = null;
         setSubmitted(true);

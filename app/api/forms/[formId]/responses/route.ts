@@ -5,6 +5,11 @@ import { stripNulFromAnswers } from "@/lib/form-response";
 import { claimGroupOptions, OptionTakenError } from "@/lib/group-choices";
 import { COUNTABLE_RESPONSE_WHERE } from "@/lib/response-counts";
 import { getRequestIp } from "@/lib/request-ip";
+import {
+  ALREADY_RESPONDED_MESSAGE,
+  respondedCookieName,
+  respondedCookieOptions,
+} from "@/lib/responded-cookie";
 
 // Public endpoint for submitting form responses
 export async function POST(
@@ -35,6 +40,15 @@ export async function POST(
     // Check if form is closed
     if (form.closeDate && new Date() > form.closeDate) {
       return NextResponse.json({ error: "Form is closed" }, { status: 403 });
+    }
+
+    // One response per browser
+    const cookieName = respondedCookieName(formId);
+    if (form.oneResponsePerBrowser && req.cookies.has(cookieName)) {
+      return NextResponse.json(
+        { error: ALREADY_RESPONDED_MESSAGE },
+        { status: 409 },
+      );
     }
 
     // Check response limit
@@ -91,7 +105,11 @@ export async function POST(
     );
     triggerPostSubmissionActions(form, answers, response.id).catch(() => {});
 
-    return NextResponse.json({ id: response.id });
+    const res = NextResponse.json({ id: response.id });
+    if (form.oneResponsePerBrowser) {
+      res.cookies.set(cookieName, "1", respondedCookieOptions());
+    }
+    return res;
   } catch (error) {
     if (error instanceof OptionTakenError) {
       return NextResponse.json(
