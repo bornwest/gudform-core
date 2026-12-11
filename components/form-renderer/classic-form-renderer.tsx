@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+
+import { markResponded } from "./mark-responded";
 import { Check, Star } from "lucide-react";
 import { toast } from "sonner";
 
@@ -136,6 +139,7 @@ export function ClassicFormRenderer({
   >(null);
   const resumeTokenRef = useRef<string | null>(null);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const router = useRouter();
 
   const questions = form.questions;
   const answerableQuestions = useMemo(
@@ -342,6 +346,7 @@ export function ClassicFormRenderer({
       meta,
       selectedOptionIds,
     );
+    markResponded(form.id, pendingResponse.id);
 
     const res = await fetch(`/f/${form.slug}/payment`, {
       method: "POST",
@@ -403,7 +408,7 @@ export function ClassicFormRenderer({
         await executePaymentFlow(answerPayload);
       } else {
         const turnstileToken = await getTurnstileToken();
-        await submitFormResponse(form.id, answerPayload, {
+        const result = await submitFormResponse(form.id, answerPayload, {
           userAgent:
             typeof navigator !== "undefined" ? navigator.userAgent : undefined,
           referrer:
@@ -411,6 +416,26 @@ export function ClassicFormRenderer({
           turnstileToken,
           resumeToken: resumeTokenRef.current || undefined,
         });
+        if ("alreadyResponded" in result) {
+          // Responded already in this browser; the reloaded page says so.
+          toast.error(result.error);
+          window.localStorage.removeItem(`gudform:draft:${form.id}`);
+          router.refresh();
+          return;
+        }
+        if ("error" in result) {
+          // Someone else took this name first. Clear it and reload the page
+          // data so it drops out of the list; other answers stay.
+          toast.error(result.error);
+          setAnswers((prev) => {
+            const next = { ...prev };
+            delete next[result.questionId];
+            return next;
+          });
+          router.refresh();
+          return;
+        }
+        markResponded(form.id, result.id);
         window.localStorage.removeItem(`gudform:draft:${form.id}`);
         resumeTokenRef.current = null;
         setSubmitted(true);

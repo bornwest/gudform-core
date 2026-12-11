@@ -1,8 +1,11 @@
+import type { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/db";
 import { getCurrency } from "@/config/currencies";
 import type { PaymentOption, PaymentSelectionMode } from "@/lib/types/payment";
 import { COUNTABLE_RESPONSE_WHERE } from "@/lib/response-counts";
 import { validateAnswers } from "@/lib/validations/form";
+import { claimGroupOptions, withGroupChoices } from "@/lib/group-choices";
 
 export type FormResponseMetadata = {
   ipAddress?: string;
@@ -36,6 +39,24 @@ function stripNulFromMetadata(
   };
 }
 
+/**
+ * The request details a response may store. Anonymous forms store none;
+ * other forms store the IP only when collectIpAddress is on.
+ */
+function storedRequestDetails(
+  form: { anonymous: boolean; collectIpAddress: boolean },
+  metadata?: FormResponseMetadata,
+) {
+  if (form.anonymous) {
+    return { ipAddress: null, userAgent: null, referrer: null };
+  }
+  return {
+    ipAddress: form.collectIpAddress ? (metadata?.ipAddress ?? null) : null,
+    userAgent: metadata?.userAgent,
+    referrer: metadata?.referrer,
+  };
+}
+
 export async function createPendingPaymentResponse(
   formId: string,
   answers: { questionId: string; value: string }[],
@@ -65,7 +86,9 @@ export async function createPendingPaymentResponse(
   }
 
   const validation = validateAnswers(
-    form.questions as Parameters<typeof validateAnswers>[0],
+    (await withGroupChoices(form, form.questions, {
+      hideTaken: false,
+    })) as Parameters<typeof validateAnswers>[0],
     answers,
   );
   if (!validation.valid) {
@@ -117,13 +140,11 @@ export async function createPendingPaymentResponse(
       }
     }
 
-    return tx.formResponse.create({
+    const created = await tx.formResponse.create({
       data: {
         formId,
         formVersionId: form.formVersions[0]?.id ?? null,
-        ipAddress: form.collectIpAddress ? metadata?.ipAddress : null,
-        userAgent: metadata?.userAgent,
-        referrer: metadata?.referrer,
+        ...storedRequestDetails(form, metadata),
         paymentStatus: "PENDING",
         paymentAmount: resolvedAmount,
         paymentCurrency: form.paymentCurrency,
@@ -136,6 +157,8 @@ export async function createPendingPaymentResponse(
         },
       },
     });
+    await claimGroupOptions(tx, form, form.questions, answers, created.id);
+    return created;
   });
 
   return response;
@@ -150,6 +173,11 @@ export type ResponseTimingOptions = {
   startedAt?: Date;
   completedAt?: Date;
   partial?: boolean;
+  /**
+   * Entered by a form admin for a name nobody picked (the "By name" view):
+   * not held back by the form's response limit, which is for the public.
+   */
+  skipResponseLimit?: boolean;
 };
 
 export function parseResponseTiming(
@@ -210,7 +238,7 @@ export async function createCompletedFormResponse(
 
   if (!form) throw new Error("Form not found");
 
-  const ipAddress = form.collectIpAddress ? (metadata?.ipAddress ?? null) : null;
+  const requestDetails = storedRequestDetails(form, metadata);
 
   if (options?.partial) {
     // In-progress import: like a saved draft, so no required-field validation,
@@ -226,9 +254,7 @@ export async function createCompletedFormResponse(
         formVersionId: form.formVersions[0]?.id ?? null,
         startedAt: options.startedAt,
         completedAt: null,
-        ipAddress,
-        userAgent: metadata?.userAgent,
-        referrer: metadata?.referrer,
+        ...requestDetails,
         answers: {
           create: answers.map((a) => ({
             questionId: a.questionId,
@@ -240,20 +266,30 @@ export async function createCompletedFormResponse(
   }
 
   const completedAt = options?.completedAt ?? new Date();
+  // Group dropdowns are checked against every name in the group here; a name
+  // someone else already took fails at the claim below instead, with a
+  // message that says so.
   const answerValidation = validateAnswers(
-    form.questions as Parameters<typeof validateAnswers>[0],
+    (await withGroupChoices(form, form.questions, {
+      hideTaken: false,
+    })) as Parameters<typeof validateAnswers>[0],
     answers,
   );
   if (!answerValidation.valid) {
     throw new Error(answerValidation.errors[0]);
   }
 
-  const response = await prisma.$transaction(async (tx) => {
-    if (form.responseLimit) {
+  const responseLimit = options?.skipResponseLimit ? null : form.responseLimit;
+  const formVersionId = form.formVersions[0]?.id ?? null;
+
+  // Saves the response: finishes the respondent's draft if there is one,
+  // otherwise creates a new response.
+  const saveCompleted = async (tx: Prisma.TransactionClient) => {
+    if (responseLimit) {
       const count = await tx.formResponse.count({
         where: { formId, ...COUNTABLE_RESPONSE_WHERE },
       });
-      if (count >= form.responseLimit) {
+      if (count >= responseLimit) {
         throw new Error("This form has reached its response limit");
       }
     }
@@ -271,12 +307,10 @@ export async function createCompletedFormResponse(
         return tx.formResponse.update({
           where: { id: draft.id },
           data: {
-            formVersionId: form.formVersions[0]?.id ?? null,
+            formVersionId,
             completedAt,
             resumeToken: null,
-            ipAddress,
-            userAgent: metadata.userAgent,
-            referrer: metadata.referrer,
+            ...requestDetails,
             answers: {
               create: answers.map((a) => ({
                 questionId: a.questionId,
@@ -291,12 +325,10 @@ export async function createCompletedFormResponse(
     return tx.formResponse.create({
       data: {
         formId,
-        formVersionId: form.formVersions[0]?.id ?? null,
+        formVersionId,
         startedAt: options?.startedAt,
         completedAt,
-        ipAddress,
-        userAgent: metadata?.userAgent,
-        referrer: metadata?.referrer,
+        ...requestDetails,
         answers: {
           create: answers.map((a) => ({
             questionId: a.questionId,
@@ -305,6 +337,12 @@ export async function createCompletedFormResponse(
         },
       },
     });
+  };
+
+  const response = await prisma.$transaction(async (tx) => {
+    const saved = await saveCompleted(tx);
+    await claimGroupOptions(tx, form, form.questions, answers, saved.id);
+    return saved;
   });
 
   // Imported (back-dated) responses must not re-notify or re-fire webhooks.
@@ -332,9 +370,10 @@ export async function upsertFormDraft(
       id: true,
       status: true,
       collectIpAddress: true,
+      anonymous: true,
       questions: {
         where: { deletedAt: null },
-        select: { id: true } 
+        select: { id: true }
       },
     },
   });
@@ -343,7 +382,7 @@ export async function upsertFormDraft(
 
   const allowed = new Set(form.questions.map((question) => question.id));
   const filtered = answers.filter((answer) => allowed.has(answer.questionId));
-  const ipAddress = form.collectIpAddress ? (requestIp ?? null) : null;
+  const { ipAddress } = storedRequestDetails(form, { ipAddress: requestIp });
 
   if (resumeToken) {
     const existing = await prisma.formResponse.findFirst({

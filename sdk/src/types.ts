@@ -21,6 +21,8 @@ export interface Form {
   redirectUrl: string | null;
   notifyOnResponse: boolean;
   collectIpAddress: boolean;
+  anonymous: boolean;
+  oneResponsePerBrowser: boolean;
   paymentEnabled: boolean;
   paymentAmount: number | null;
   paymentCurrency: string;
@@ -69,6 +71,8 @@ export interface UpdateFormInput {
   redirectUrl?: string | null;
   notifyOnResponse?: boolean;
   collectIpAddress?: boolean;
+  anonymous?: boolean;
+  oneResponsePerBrowser?: boolean;
   webhookUrl?: string;
   collectionId?: string;
 }

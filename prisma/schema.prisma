@@ -120,6 +120,7 @@ model User {
   apiKeys              ApiKey[]
 
   collections          Collection[]
+  groups               Group[]
   fileUploads          FileUpload[]
 
   templates            FormTemplate[]
@@ -165,6 +166,13 @@ model Form {
   responseLimit   Int?
   closedMessage   String?       @db.Text
   collectIpAddress Boolean      @default(false)
+  // Anonymous forms store no IP, user agent or referrer on responses or
+  // views, and don't load Google Tag Manager.
+  anonymous        Boolean      @default(false)
+  // After submitting, a browser gets a cookie and sees "already responded"
+  // instead of the form. A light check: another browser or a private
+  // window gets past it.
+  oneResponsePerBrowser Boolean @default(false)
 
   webhookUrl           String?
   webhookSecret        String?
@@ -236,8 +244,9 @@ model Question {
   createdAt DateTime @default(now()) @map(name: "created_at")
   updatedAt DateTime @updatedAt @map(name: "updated_at")
 
-  form    Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
-  answers Answer[]
+  form         Form          @relation(fields: [formId], references: [id], onDelete: Cascade)
+  answers      Answer[]
+  optionClaims OptionClaim[]
 
   @@index([formId])
   @@index([formId, deletedAt])
@@ -264,8 +273,9 @@ model FormResponse {
   resumeToken String? @unique @map("resume_token")
 
   form        Form         @relation(fields: [formId], references: [id], onDelete: Cascade)
-  formVersion FormVersion? @relation(fields: [formVersionId], references: [id], onDelete: SetNull)
-  answers     Answer[]
+  formVersion  FormVersion?  @relation(fields: [formVersionId], references: [id], onDelete: SetNull)
+  answers      Answer[]
+  optionClaims OptionClaim[]
 
   @@index([formId])
   @@index([formId, completedAt])
@@ -290,6 +300,26 @@ model Answer {
   @@index([responseId])
   @@index([questionId])
   @@map(name: "answers")
+}
+
+/// One group name taken by one response, for dropdowns where each name can
+/// be picked only once. The unique key is what stops two people taking the
+/// same name at the same moment. Deleting the response frees the name.
+model OptionClaim {
+  id         String   @id @default(cuid())
+  questionId String   @map("question_id")
+  memberId   String   @map("member_id")
+  responseId String   @map("response_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  question Question     @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  member   GroupMember  @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  response FormResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, memberId])
+  @@index([responseId])
+  @@index([memberId])
+  @@map("option_claims")
 }
 
 model FormView {
@@ -318,6 +348,7 @@ model Team {
   invites         TeamInvite[]
   forms           Form[]
   collectionTeams CollectionTeam[]
+  groupTeams      GroupTeam[]
 
   @@map(name: "teams")
 }
@@ -383,6 +414,54 @@ model CollectionTeam {
   @@index([collectionId])
   @@index([teamId])
   @@map("collection_teams")
+}
+
+/// A reusable list of names (e.g. employees) owned by one user. Dropdown
+/// questions can take their options from a group. The owner can share it
+/// with teams, whose members can then use it (but not edit it).
+model Group {
+  id        String   @id @default(cuid())
+  name      String
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  members GroupMember[]
+  teams   GroupTeam[]
+
+  @@index([userId])
+  @@map("groups")
+}
+
+model GroupTeam {
+  id         String   @id @default(cuid())
+  groupId    String   @map("group_id")
+  teamId     String   @map("team_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  team  Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, teamId])
+  @@index([groupId])
+  @@index([teamId])
+  @@map("group_teams")
+}
+
+model GroupMember {
+  id        String   @id @default(cuid())
+  groupId   String   @map("group_id")
+  label     String
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at")
+
+  group  Group         @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  claims OptionClaim[]
+
+  @@unique([groupId, label])
+  @@index([groupId])
+  @@map("group_members")
 }
 
 model ApiKey {

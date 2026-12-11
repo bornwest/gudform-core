@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { FormStatus, FormThemeMode, Prisma, QuestionType } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
@@ -28,6 +28,15 @@ import {
   type FormResponseMetadata,
 } from "@/lib/form-response";
 import { requireTurnstileForPublicSubmit } from "@/lib/turnstile";
+import {
+  ALREADY_RESPONDED_MESSAGE,
+  respondedCookieName,
+} from "@/lib/responded-cookie";
+import {
+  hasNoNamesLeft,
+  OptionTakenError,
+  withGroupChoices,
+} from "@/lib/group-choices";
 import { getEffectivePlanConfig } from "@/lib/subscription";
 import { assertPlanFeature } from "@/lib/plan-gates";
 import { isSaasEdition } from "@/config/edition";
@@ -231,6 +240,8 @@ export async function updateForm(
     responseLimit?: number | null;
     closedMessage?: string;
     collectIpAddress?: boolean;
+    anonymous?: boolean;
+    oneResponsePerBrowser?: boolean;
     paymentEnabled?: boolean;
     paymentAmount?: number;
     paymentCurrency?: string;
@@ -291,6 +302,10 @@ export async function updateForm(
   if (data.redirectUrl === "") updateData.redirectUrl = null;
   if (data.closedMessage !== undefined) {
     updateData.closedMessage = data.closedMessage.trim() || null;
+  }
+  // An anonymous form never collects IP addresses.
+  if (data.anonymous === true || (form.anonymous && data.anonymous !== false)) {
+    updateData.collectIpAddress = false;
   }
 
   // Features follow the form owner's plan, not a team member's.
@@ -419,6 +434,8 @@ export async function duplicateForm(formId: string) {
           themeColor: original.themeColor,
           backgroundColor: original.backgroundColor,
           showProgressBar: original.showProgressBar,
+          anonymous: original.anonymous,
+          oneResponsePerBrowser: original.oneResponsePerBrowser,
           paymentEnabled: original.paymentEnabled,
           paymentAmount: original.paymentAmount,
           paymentCurrency: original.paymentCurrency,
@@ -939,7 +956,7 @@ export async function getPreviewForm(slug: string) {
     const draft = form.draftQuestions as any[];
     return {
       ...form,
-      questions: draft.map((q, i) => ({
+      questions: await withGroupChoices(form, draft.map((q, i) => ({
         id: q.id,
         formId: form.id,
         order: q.order ?? i,
@@ -951,11 +968,16 @@ export async function getPreviewForm(slug: string) {
         logic: q.logic ?? [],
         createdAt: form.createdAt,
         updatedAt: form.updatedAt,
-      })),
+      })), { hideTaken: true }),
     };
   }
 
-  return form;
+  return {
+    ...form,
+    questions: await withGroupChoices(form, form.questions, {
+      hideTaken: true,
+    }),
+  };
 }
 
 // Public actions (no auth required)
@@ -963,9 +985,9 @@ export async function getPublicForm(slug: string) {
   const form = await prisma.form.findFirst({
     where: { slug, status: "PUBLISHED" },
     include: {
-      questions: { 
+      questions: {
         where: { deletedAt: null },
-        orderBy: { order: "asc" } 
+        orderBy: { order: "asc" }
       },
     },
   });
@@ -973,12 +995,22 @@ export async function getPublicForm(slug: string) {
   if (!form) return null;
   if (await hasReachedCloseCondition(form)) return null;
 
-  return form;
+  // Group dropdowns show the group's names, minus any already taken.
+  return {
+    ...form,
+    questions: await withGroupChoices(form, form.questions, {
+      hideTaken: true,
+    }),
+  };
 }
 
-/** True once a published form has passed its close date or response limit. */
+/**
+ * True once a published form has passed its close date or response limit,
+ * or a required one-per-name dropdown has no names left.
+ */
 async function hasReachedCloseCondition(form: {
   id: string;
+  userId: string;
   closeDate: Date | null;
   responseLimit: number | null;
 }): Promise<boolean> {
@@ -989,6 +1021,7 @@ async function hasReachedCloseCondition(form: {
     });
     if (responseCount >= form.responseLimit) return true;
   }
+  if (await hasNoNamesLeft(form)) return true;
   return false;
 }
 
@@ -1003,6 +1036,7 @@ export async function getClosedPublicForm(slug: string) {
     where: { slug, status: { in: ["PUBLISHED", "CLOSED"] } },
     select: {
       id: true,
+      userId: true,
       title: true,
       status: true,
       themeMode: true,
@@ -1031,6 +1065,10 @@ export async function createPendingResponse(
   selectedOptionIds?: string[],
 ) {
   await requireTurnstileForPublicSubmit(metadata?.turnstileToken);
+  const onePerBrowser = await usesOneResponsePerBrowser(formId);
+  if (onePerBrowser && (await hasRespondedCookie(formId))) {
+    throw new Error(ALREADY_RESPONDED_MESSAGE);
+  }
   return createPendingPaymentResponse(
     formId,
     answers,
@@ -1039,17 +1077,57 @@ export async function createPendingResponse(
   );
 }
 
+async function usesOneResponsePerBrowser(formId: string): Promise<boolean> {
+  const form = await prisma.form.findUnique({
+    where: { id: formId },
+    select: { oneResponsePerBrowser: true },
+  });
+  return form?.oneResponsePerBrowser === true;
+}
+
+// The cookie is only read here. It's set by /api/forms/<id>/responded, which
+// the form calls after submitting: setting a cookie in a server action would
+// make Next.js re-render the page and replace the thank-you screen.
+async function hasRespondedCookie(formId: string): Promise<boolean> {
+  return (await cookies()).has(respondedCookieName(formId));
+}
+
+/**
+ * Saves a respondent's answers. Two refusals come back as values rather
+ * than thrown errors, because thrown server action errors are masked in
+ * production and the respondent needs to know what happened:
+ * - { error, questionId }: someone else took the name they picked on a
+ *   one-per-name dropdown first.
+ * - { error, alreadyResponded }: this browser already responded to a form
+ *   with "One response per browser" on.
+ */
 export async function submitFormResponse(
   formId: string,
   answers: { questionId: string; value: string }[],
   metadata?: FormResponseMetadata,
-) {
+): Promise<
+  | { id: string }
+  | { error: string; questionId: string }
+  | { error: string; alreadyResponded: true }
+> {
   await requireTurnstileForPublicSubmit(metadata?.turnstileToken);
-  return createCompletedFormResponse(
-    formId,
-    answers,
-    await withRequestIp(metadata),
-  );
+  const onePerBrowser = await usesOneResponsePerBrowser(formId);
+  if (onePerBrowser && (await hasRespondedCookie(formId))) {
+    return { error: ALREADY_RESPONDED_MESSAGE, alreadyResponded: true };
+  }
+  try {
+    const response = await createCompletedFormResponse(
+      formId,
+      answers,
+      await withRequestIp(metadata),
+    );
+    return { id: response.id };
+  } catch (error) {
+    if (error instanceof OptionTakenError) {
+      return { error: error.message, questionId: error.questionId };
+    }
+    throw error;
+  }
 }
 
 export async function saveFormDraft(

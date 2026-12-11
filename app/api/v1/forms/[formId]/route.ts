@@ -57,6 +57,8 @@ export async function PATCH(req: Request, context: RouteContext) {
     "redirectUrl",
     "notifyOnResponse",
     "collectIpAddress",
+    "anonymous",
+    "oneResponsePerBrowser",
     "status",
     "collectionId",
   ];
@@ -66,6 +68,14 @@ export async function PATCH(req: Request, context: RouteContext) {
     if (body[field] !== undefined) {
       updateData[field] = body[field];
     }
+  }
+
+  // An anonymous form never collects IP addresses.
+  if (
+    updateData.anonymous === true ||
+    (form.anonymous && updateData.anonymous !== false)
+  ) {
+    updateData.collectIpAddress = false;
   }
 
   if (updateData.collectionId) {

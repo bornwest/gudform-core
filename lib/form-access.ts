@@ -92,6 +92,8 @@ export const OWNER_ONLY_FORM_FIELDS = [
   "closedMessage",
   "notifyOnResponse",
   "collectIpAddress",
+  "anonymous",
+  "oneResponsePerBrowser",
   "webhookUrl",
   "webhookSecret",
   "autoResponderEnabled",
