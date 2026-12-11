@@ -93,6 +93,7 @@ export const OWNER_ONLY_FORM_FIELDS = [
   "notifyOnResponse",
   "collectIpAddress",
   "anonymous",
+  "oneResponsePerBrowser",
   "webhookUrl",
   "webhookSecret",
   "autoResponderEnabled",

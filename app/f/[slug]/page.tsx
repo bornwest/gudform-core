@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 import {
   getClosedPublicForm,
@@ -12,6 +12,10 @@ import {
 import { FormRenderer } from "@/components/form-renderer/form-renderer";
 import { GoogleTagManager } from "@next/third-parties/google";
 import { getGtmContainerId } from "@/lib/site-settings";
+import {
+  ALREADY_RESPONDED_MESSAGE,
+  respondedCookieName,
+} from "@/lib/responded-cookie";
 
 import { FormClosed } from "./form-closed";
 
@@ -74,6 +78,21 @@ export default async function PublicFormPage({
       );
     }
     notFound();
+  }
+
+  // This browser already responded to a "One response per browser" form.
+  if (
+    !isPreview &&
+    form.oneResponsePerBrowser &&
+    (await cookies()).has(respondedCookieName(form.id))
+  ) {
+    return (
+      <FormClosed
+        title={form.title}
+        themeMode={form.themeMode}
+        message={ALREADY_RESPONDED_MESSAGE}
+      />
+    );
   }
 
   // Track form view (non-preview only, fire-and-forget). Anonymous forms

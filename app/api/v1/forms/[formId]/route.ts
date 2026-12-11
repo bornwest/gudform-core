@@ -58,6 +58,7 @@ export async function PATCH(req: Request, context: RouteContext) {
     "notifyOnResponse",
     "collectIpAddress",
     "anonymous",
+    "oneResponsePerBrowser",
     "status",
     "collectionId",
   ];

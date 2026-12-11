@@ -73,8 +73,21 @@ import {
 import { MoveFormDialog } from "@/components/collections/move-form-dialog";
 import { ShareFormDialog } from "@/components/forms/share-form-dialog";
 
+import { ByNameView } from "./components/by-name-view";
+
 type FormResponse = Awaited<ReturnType<typeof getFormResponses>>[number];
 type FormAnalytics = Awaited<ReturnType<typeof getFormAnalytics>>;
+
+/** A dropdown taking its options from a group, each name picked only once. */
+function isOnePerNameQuestion(q: { type: string; properties: unknown }) {
+  const props = (q.properties ?? {}) as Record<string, unknown>;
+  return (
+    q.type === "DROPDOWN" &&
+    typeof props.groupId === "string" &&
+    props.groupId !== "" &&
+    props.uniqueOptions === true
+  );
+}
 
 function formatDuration(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
@@ -104,6 +117,24 @@ export default function FormResponsesPage() {
   const [formCollectionId, setFormCollectionId] = useState<string | null>(null);
   const [isOwner, setIsOwner] = useState(false);
   const [isPrimaryOwner, setIsPrimaryOwner] = useState(false);
+  const [responsesView, setResponsesView] = useState<"all" | "byName">("all");
+
+  const hasNameView =
+    analytics?.questions.some(isOnePerNameQuestion) ?? false;
+
+  // After names are filled in from the "By name" view.
+  const reloadResponses = async () => {
+    try {
+      const [responsesData, analyticsData] = await Promise.all([
+        getFormResponses(formId),
+        getFormAnalytics(formId),
+      ]);
+      setResponses(responsesData);
+      setAnalytics(analyticsData);
+    } catch {
+      toast.error("Failed to refresh responses");
+    }
+  };
 
   useEffect(() => {
     async function loadData() {
@@ -115,6 +146,10 @@ export default function FormResponsesPage() {
         ]);
         setResponses(responsesData);
         setAnalytics(analyticsData);
+        // Forms with a one-per-name group question open on the "By name" view.
+        if (analyticsData.questions.some(isOnePerNameQuestion)) {
+          setResponsesView("byName");
+        }
         if (formData) {
           setFormSlug(formData.slug);
           setFormTitle(formData.title);
@@ -473,17 +508,47 @@ export default function FormResponsesPage() {
 
       {/* Responses Table */}
       <Card className="mt-8">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BarChart3 className="size-5" />
-            All Responses
-          </CardTitle>
-          <CardDescription>
-            {responses.length} total response{responses.length !== 1 ? "s" : ""}
-          </CardDescription>
+        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="flex items-center gap-2">
+              <BarChart3 className="size-5" />
+              {responsesView === "byName" ? "Responses by Name" : "All Responses"}
+            </CardTitle>
+            <CardDescription>
+              {responsesView === "byName"
+                ? "Who has been picked, what was said, and who is still pending"
+                : `${responses.length} total response${responses.length !== 1 ? "s" : ""}`}
+            </CardDescription>
+          </div>
+          {hasNameView && (
+            <div className="flex shrink-0 rounded-md border p-0.5">
+              {(
+                [
+                  ["all", "All responses"],
+                  ["byName", "By name"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => setResponsesView(value)}
+                  className={cn(
+                    "rounded px-3 py-1 text-sm",
+                    responsesView === value
+                      ? "bg-muted font-medium"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </CardHeader>
         <CardContent>
-          {responses.length === 0 ? (
+          {hasNameView && responsesView === "byName" ? (
+            <ByNameView formId={formId} onSaved={reloadResponses} />
+          ) : responses.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <div className="rounded-full bg-muted p-4">
                 <Inbox className="size-8 text-muted-foreground" />

@@ -215,6 +215,7 @@ export default function FormBuilderPage() {
   const [notifyOnResponse, setNotifyOnResponse] = useState(true);
   const [collectIpAddress, setCollectIpAddress] = useState(false);
   const [anonymous, setAnonymous] = useState(false);
+  const [oneResponsePerBrowser, setOneResponsePerBrowser] = useState(false);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [autoResponderEnabled, setAutoResponderEnabled] = useState(false);
@@ -290,6 +291,7 @@ export default function FormBuilderPage() {
       setNotifyOnResponse(form.notifyOnResponse);
       setCollectIpAddress(form.collectIpAddress);
       setAnonymous(form.anonymous);
+      setOneResponsePerBrowser(form.oneResponsePerBrowser);
       setWebhookUrl(form.webhookUrl || "");
       setWebhookSecret(form.webhookSecret || "");
       setAutoResponderEnabled(form.autoResponderEnabled);
@@ -1741,6 +1743,33 @@ export default function FormBuilderPage() {
                     } catch {
                       setCollectIpAddress(!checked);
                       toast.error("Failed to update IP address collection");
+                    }
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium">
+                    One response per browser
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    After submitting, a browser sees &ldquo;You&apos;ve already
+                    responded&rdquo; instead of the form. A light check: a
+                    private window or another browser gets past it. Stores no
+                    identifier, so it works with anonymous responses.
+                  </p>
+                </div>
+                <Switch
+                  checked={oneResponsePerBrowser}
+                  onCheckedChange={async (checked) => {
+                    setOneResponsePerBrowser(checked);
+                    try {
+                      await updateForm(formId, {
+                        oneResponsePerBrowser: checked,
+                      });
+                    } catch {
+                      setOneResponsePerBrowser(!checked);
+                      toast.error("Failed to update one response per browser");
                     }
                   }}
                 />
