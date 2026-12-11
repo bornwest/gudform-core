@@ -17,6 +17,9 @@ import {
   respondedCookieName,
 } from "@/lib/responded-cookie";
 
+import { getScreenFormat } from "@/lib/screen-format";
+
+import { AlreadyResponded } from "./already-responded";
 import { FormClosed } from "./form-closed";
 
 interface FormPageProps {
@@ -86,11 +89,17 @@ export default async function PublicFormPage({
     form.oneResponsePerBrowser &&
     (await cookies()).has(respondedCookieName(form.id))
   ) {
+    const welcome = form.questions.find((q) => q.type === "WELCOME_SCREEN");
     return (
-      <FormClosed
+      <AlreadyResponded
         title={form.title}
-        themeMode={form.themeMode}
         message={ALREADY_RESPONDED_MESSAGE}
+        format={getScreenFormat(
+          "WELCOME_SCREEN",
+          welcome?.properties as Record<string, unknown> | undefined,
+        )}
+        backgroundColor={form.backgroundColor}
+        themeMode={form.themeMode}
       />
     );
   }
