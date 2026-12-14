@@ -1,5 +1,6 @@
 import "server-only";
 
+import { env } from "@/env.mjs";
 import { isEmailDomainAllowed, type Respondent } from "@/lib/form-respondents";
 import { getCurrentUser } from "@/lib/session";
 
@@ -22,6 +23,15 @@ export type SignInCheck =
   | { status: "signed-out" }
   | { status: "wrong-domain"; email: string }
   | { status: "ok"; respondent: Respondent };
+
+/**
+ * Whether the sign-in screen can offer Google. Same check auth.config.ts
+ * uses to register the Google provider, so the two can't disagree. Unlike
+ * the creators' login page, it doesn't need NEXT_PUBLIC_GOOGLE_AUTH.
+ */
+export function isGoogleSignInConfigured(): boolean {
+  return Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+}
 
 /** Whether the current visitor may fill in the form. */
 export async function checkFormSignIn(

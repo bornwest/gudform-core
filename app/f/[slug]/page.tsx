@@ -18,9 +18,11 @@ import {
 } from "@/lib/responded-cookie";
 
 import { getScreenFormat } from "@/lib/screen-format";
-import { checkFormSignIn } from "@/lib/form-sign-in";
+import {
+  checkFormSignIn,
+  isGoogleSignInConfigured,
+} from "@/lib/form-sign-in";
 import { hasRespondentResponded } from "@/lib/form-respondents";
-import { isGoogleAuthEnabled } from "@/config/edition";
 
 import { AlreadyResponded } from "./already-responded";
 import { FormClosed } from "./form-closed";
@@ -107,6 +109,7 @@ export default async function PublicFormPage({
   if (!isPreview && form.requireSignIn) {
     // Private form: sign in first, with an allowed email domain.
     const signIn = await checkFormSignIn(form);
+    const googleEnabled = isGoogleSignInConfigured();
     const domains = form.allowedEmailDomains;
     const domainNote =
       domains.length > 0
@@ -118,11 +121,11 @@ export default async function PublicFormPage({
         ? " Your answers stay anonymous: your email isn't stored with them."
         : " Your email will be recorded with your response.";
       return screen(
-        `Sign in with Google to fill in this form.${domainNote}${privacyNote}`,
+        `Sign in${googleEnabled ? " with Google" : ""} to fill in this form.${domainNote}${privacyNote}`,
         <SignInButtons
           slug={form.slug}
           mode="signed-out"
-          googleEnabled={isGoogleAuthEnabled()}
+          googleEnabled={googleEnabled}
           allowedEmailDomains={domains}
         />,
       );
@@ -133,7 +136,7 @@ export default async function PublicFormPage({
         <SignInButtons
           slug={form.slug}
           mode="wrong-domain"
-          googleEnabled={isGoogleAuthEnabled()}
+          googleEnabled={googleEnabled}
           allowedEmailDomains={domains}
         />,
       );
