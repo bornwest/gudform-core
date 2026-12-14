@@ -80,6 +80,23 @@ export function sharedGroupsWhere(userId: string): Prisma.GroupWhereInput {
   };
 }
 
+/**
+ * Groups the user can edit: their own, and ones shared with edit access to
+ * a team they belong to (any role).
+ */
+export function editableGroupsWhere(userId: string): Prisma.GroupWhereInput {
+  return {
+    OR: [
+      { userId },
+      {
+        teams: {
+          some: { canEdit: true, team: { members: { some: { userId } } } },
+        },
+      },
+    ],
+  };
+}
+
 type QuestionLike = {
   id: string;
   type: string;

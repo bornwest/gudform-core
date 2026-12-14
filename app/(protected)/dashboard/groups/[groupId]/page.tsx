@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import {
   getGroupById,
   saveGroupMembers,
+  setGroupTeamAccess,
   shareGroupWithTeam,
   unshareGroupFromTeam,
 } from "@/actions/group-actions";
@@ -34,6 +35,13 @@ import { Textarea } from "@/components/ui/textarea";
 
 type Row = { key: string; id?: string; label: string };
 type TeamRef = { id: string; name: string };
+type SharedTeam = TeamRef & { canEdit: boolean; canManage: boolean };
+type Access = "use" | "edit";
+
+const ACCESS_LABELS: Record<Access, string> = {
+  use: "Can use",
+  edit: "Can edit",
+};
 
 function snapshot(rows: Row[]): string {
   return JSON.stringify(rows.map((r) => [r.id ?? null, r.label.trim()]));
@@ -52,13 +60,15 @@ export default function GroupPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSaving, startSaving] = useTransition();
 
-  // Only the owner edits the names and manages sharing; team members get a
-  // read-only view.
+  // The owner, and members of teams given edit access, edit the names and
+  // manage sharing; other team members get a read-only view.
   const [isOwner, setIsOwner] = useState(true);
+  const [canEdit, setCanEdit] = useState(true);
   const [ownerName, setOwnerName] = useState<string | null>(null);
-  const [teams, setTeams] = useState<TeamRef[]>([]);
+  const [teams, setTeams] = useState<SharedTeam[]>([]);
   const [shareableTeams, setShareableTeams] = useState<TeamRef[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState("");
+  const [shareAccess, setShareAccess] = useState<Access>("use");
   const [isSharing, startSharing] = useTransition();
 
   const loadRows = useCallback(
@@ -80,6 +90,7 @@ export default function GroupPage() {
         setGroupName(group.name);
         loadRows(group.members);
         setIsOwner(group.isOwner);
+        setCanEdit(group.canEdit);
         setOwnerName(group.ownerName);
         setTeams(group.teams);
         setShareableTeams(group.shareableTeams);
@@ -151,19 +162,45 @@ export default function GroupPage() {
     });
   };
 
+  /**
+   * After someone other than the owner changes a team's access, they may
+   * have taken away their own edit access (or, by unsharing, their view of
+   * the group), so reload what they can do.
+   */
+  const reloadAccess = async () => {
+    const group = await getGroupById(groupId);
+    if (!group) {
+      setNotFound(true);
+      return;
+    }
+    setCanEdit(group.canEdit);
+    setTeams(group.teams);
+    setShareableTeams(group.shareableTeams);
+    if (!group.canEdit) {
+      // Drop any unsaved edits they can no longer save.
+      loadRows(group.members);
+      setError(null);
+    }
+  };
+
   const handleShare = () => {
     const team = shareableTeams.find((t) => t.id === selectedTeamId);
     if (!team) return;
+    const teamCanEdit = shareAccess === "edit";
     startSharing(async () => {
       try {
-        const result = await shareGroupWithTeam(groupId, team.id);
+        const result = await shareGroupWithTeam(groupId, team.id, teamCanEdit);
         if ("error" in result) {
           toast.error(result.error);
           return;
         }
-        setTeams((prev) => [...prev, team]);
+        setTeams((prev) => [
+          ...prev,
+          { ...team, canEdit: teamCanEdit, canManage: true },
+        ]);
         setShareableTeams((prev) => prev.filter((t) => t.id !== team.id));
         setSelectedTeamId("");
+        setShareAccess("use");
         toast.success(`Shared with ${team.name}`);
       } catch {
         toast.error("Failed to share group");
@@ -171,7 +208,34 @@ export default function GroupPage() {
     });
   };
 
-  const handleUnshare = (team: TeamRef) => {
+  const handleAccessChange = (team: SharedTeam, access: Access) => {
+    const teamCanEdit = access === "edit";
+    if (teamCanEdit === team.canEdit) return;
+    startSharing(async () => {
+      try {
+        const result = await setGroupTeamAccess(groupId, team.id, teamCanEdit);
+        if ("error" in result) {
+          toast.error(result.error);
+          return;
+        }
+        setTeams((prev) =>
+          prev.map((t) =>
+            t.id === team.id ? { ...t, canEdit: teamCanEdit } : t,
+          ),
+        );
+        toast.success(
+          teamCanEdit
+            ? `${team.name} can now edit this group`
+            : `${team.name} can now only use this group`,
+        );
+        if (!isOwner) await reloadAccess();
+      } catch {
+        toast.error("Failed to change access");
+      }
+    });
+  };
+
+  const handleUnshare = (team: SharedTeam) => {
     startSharing(async () => {
       try {
         const result = await unshareGroupFromTeam(groupId, team.id);
@@ -181,9 +245,12 @@ export default function GroupPage() {
         }
         setTeams((prev) => prev.filter((t) => t.id !== team.id));
         setShareableTeams((prev) =>
-          [...prev, team].sort((a, b) => a.name.localeCompare(b.name)),
+          [...prev, { id: team.id, name: team.name }].sort((a, b) =>
+            a.name.localeCompare(b.name),
+          ),
         );
         toast.success(`No longer shared with ${team.name}`);
+        if (!isOwner) await reloadAccess();
       } catch {
         toast.error("Failed to stop sharing group");
       }
@@ -234,7 +301,7 @@ export default function GroupPage() {
             {!isOwner && ownerName && <> &middot; shared by {ownerName}</>}
           </p>
         </div>
-        {isOwner && (
+        {canEdit && (
           <Button onClick={handleSave} disabled={isSaving || !isDirty}>
             {isSaving ? "Saving…" : "Save"}
           </Button>
@@ -243,8 +310,9 @@ export default function GroupPage() {
 
       {!isOwner && (
         <p className="mt-3 text-sm text-muted-foreground">
-          This group is shared with your team. You can use it on your
-          team&apos;s forms, but only its owner can change it.
+          {canEdit
+            ? "This group is shared with your team, which can edit it. Only its owner can delete it."
+            : "This group is shared with your team. You can use it on your team's forms, but only its owner and teams with edit access can change it."}
         </p>
       )}
 
@@ -254,7 +322,7 @@ export default function GroupPage() {
         </p>
       )}
 
-      {isOwner && (
+      {canEdit && (
         <Card className="mt-6 space-y-3 p-5">
           <Label htmlFor="add-names">Add names</Label>
           <Textarea
@@ -288,7 +356,7 @@ export default function GroupPage() {
           <Button
             variant="ghost"
             size="sm"
-            className={isOwner ? undefined : "hidden"}
+            className={canEdit ? undefined : "hidden"}
             disabled={rows.length < 2}
             onClick={() =>
               setRows((prev) =>
@@ -304,9 +372,9 @@ export default function GroupPage() {
         </div>
         {rows.length === 0 ? (
           <p className="mt-3 text-sm text-muted-foreground">
-            {isOwner ? "No names yet. Add some above." : "No names yet."}
+            {canEdit ? "No names yet. Add some above." : "No names yet."}
           </p>
-        ) : !isOwner ? (
+        ) : !canEdit ? (
           <ul className="mt-3 divide-y text-sm">
             {rows.map((row) => (
               <li key={row.key} className="py-2">
@@ -347,13 +415,14 @@ export default function GroupPage() {
         )}
       </Card>
 
-      {isOwner && (
+      {canEdit && (
         <Card className="mt-4 space-y-3 p-5">
           <div>
             <h2 className="text-sm font-semibold">Teams</h2>
             <p className="text-xs text-muted-foreground">
-              Members of these teams can use this group on their forms. Only
-              you can change it.
+              Members of these teams can use this group on their forms. Teams
+              that can edit it can also change its names, rename it and share
+              it with teams they own or admin. Only the owner can delete it.
             </p>
           </div>
           {teams.length > 0 && (
@@ -363,20 +432,46 @@ export default function GroupPage() {
                   key={team.id}
                   className="flex items-center justify-between rounded-lg border px-3 py-2"
                 >
-                  <span className="flex items-center gap-2 text-sm">
-                    <Users className="size-4 text-muted-foreground" />
-                    {team.name}
+                  <span className="flex min-w-0 items-center gap-2 text-sm">
+                    <Users className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="truncate">{team.name}</span>
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-8"
-                    aria-label={`Stop sharing with ${team.name}`}
-                    disabled={isSharing}
-                    onClick={() => handleUnshare(team)}
-                  >
-                    <X className="size-4" />
-                  </Button>
+                  {team.canManage ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Select
+                        value={team.canEdit ? "edit" : "use"}
+                        onValueChange={(value) =>
+                          handleAccessChange(team, value as Access)
+                        }
+                        disabled={isSharing}
+                      >
+                        <SelectTrigger
+                          className="h-8 w-[110px]"
+                          aria-label={`Access for ${team.name}`}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="use">{ACCESS_LABELS.use}</SelectItem>
+                          <SelectItem value="edit">{ACCESS_LABELS.edit}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        aria-label={`Stop sharing with ${team.name}`}
+                        disabled={isSharing}
+                        onClick={() => handleUnshare(team)}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {ACCESS_LABELS[team.canEdit ? "edit" : "use"]}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -393,6 +488,18 @@ export default function GroupPage() {
                       {team.name}
                     </SelectItem>
                   ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={shareAccess}
+                onValueChange={(value) => setShareAccess(value as Access)}
+              >
+                <SelectTrigger className="w-[110px]" aria-label="Access">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="use">{ACCESS_LABELS.use}</SelectItem>
+                  <SelectItem value="edit">{ACCESS_LABELS.edit}</SelectItem>
                 </SelectContent>
               </Select>
               <Button

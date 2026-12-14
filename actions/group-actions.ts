@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session";
 import { COLLECTION_MANAGER_ROLES, editableFormsWhere } from "@/lib/form-access";
 import {
+  editableGroupsWhere,
   formGroupsWhere,
   formsReachingTeamGroupsWhere,
   sharedGroupsWhere,
@@ -15,9 +16,10 @@ import { validateGroupName, validateMemberLabels } from "@/lib/groups";
 
 // A group belongs to the user who made it. They can share it with teams
 // they own or admin, like a collection; team members can then see it and use
-// it on their forms, but only the owner can change it. Validation problems
-// come back as { error } because server action errors are masked in
-// production.
+// it on their forms. A team can be given edit access, and then any of its
+// members can change the group's names, rename it and share it with teams
+// they own or admin. Only the owner can delete it. Validation problems come
+// back as { error } because server action errors are masked in production.
 
 async function requireUserId(): Promise<string> {
   const user = await getCurrentUser();
@@ -29,6 +31,23 @@ const memberSelect = { id: true, label: true, position: true } as const;
 
 function displayName(user: { name: string | null; email: string | null }) {
   return user.name || user.email || "Another user";
+}
+
+/** Whether the user is an owner or admin of the team. */
+async function managesTeam(userId: string, teamId: string): Promise<boolean> {
+  const membership = await prisma.teamMember.findFirst({
+    where: { teamId, userId, role: { in: [...COLLECTION_MANAGER_ROLES] } },
+    select: { id: true },
+  });
+  return membership !== null;
+}
+
+/** Only the teams the viewer is on; other assignments aren't theirs to see. */
+function viewerTeamsSelect(userId: string) {
+  return {
+    where: { team: { members: { some: { userId } } } },
+    select: { canEdit: true, team: { select: { name: true } } },
+  } as const;
 }
 
 /**
@@ -78,11 +97,7 @@ export async function getSharedGroups() {
       id: true,
       name: true,
       user: { select: { name: true, email: true } },
-      // Only the teams the viewer is on; other assignments are the owner's.
-      teams: {
-        where: { team: { members: { some: { userId } } } },
-        select: { team: { select: { name: true } } },
-      },
+      teams: viewerTeamsSelect(userId),
       _count: { select: { members: true } },
     },
     orderBy: { name: "asc" },
@@ -91,13 +106,15 @@ export async function getSharedGroups() {
     ...group,
     ownerName: displayName(user),
     teamNames: teams.map((t) => t.team.name),
+    canEdit: teams.some((t) => t.canEdit),
   }));
 }
 
 /**
- * A group the user owns or that is shared with one of their teams. Only the
- * owner gets its team assignments and the teams it could still be shared
- * with.
+ * A group the user owns or that is shared with one of their teams. Only
+ * users who can edit it get its team assignments and the teams it could
+ * still be shared with; `canManage` marks the assignments they may change
+ * (all of them for the owner, otherwise the teams they own or admin).
  */
 export async function getGroupById(groupId: string) {
   const userId = await requireUserId();
@@ -110,7 +127,19 @@ export async function getGroupById(groupId: string) {
       user: { select: { name: true, email: true } },
       members: { select: memberSelect, orderBy: { position: "asc" } },
       teams: {
-        select: { team: { select: { id: true, name: true } } },
+        select: {
+          canEdit: true,
+          team: {
+            select: {
+              id: true,
+              name: true,
+              members: {
+                where: { userId },
+                select: { role: true },
+              },
+            },
+          },
+        },
         orderBy: { assignedAt: "asc" },
       },
     },
@@ -118,8 +147,20 @@ export async function getGroupById(groupId: string) {
   if (!group) return null;
 
   const isOwner = group.userId === userId;
+  const canEdit =
+    isOwner || group.teams.some((t) => t.canEdit && t.team.members.length > 0);
+  const managerRoles: readonly string[] = COLLECTION_MANAGER_ROLES;
+  const teams = canEdit
+    ? group.teams.map(({ canEdit: teamCanEdit, team }) => ({
+        id: team.id,
+        name: team.name,
+        canEdit: teamCanEdit,
+        canManage:
+          isOwner || team.members.some((m) => managerRoles.includes(m.role)),
+      }))
+    : [];
   const sharedTeamIds = group.teams.map((t) => t.team.id);
-  const shareableTeams = isOwner
+  const shareableTeams = canEdit
     ? await prisma.team.findMany({
         where: {
           id: { notIn: sharedTeamIds },
@@ -137,8 +178,9 @@ export async function getGroupById(groupId: string) {
     name: group.name,
     members: group.members,
     isOwner,
+    canEdit,
     ownerName: isOwner ? null : displayName(group.user),
-    teams: isOwner ? group.teams.map((t) => t.team) : [],
+    teams,
     shareableTeams,
   };
 }
@@ -171,6 +213,7 @@ export async function getGroupsForForm(formId: string) {
       name: true,
       userId: true,
       user: { select: { name: true, email: true } },
+      teams: viewerTeamsSelect(userId),
       _count: { select: { members: true } },
     },
     orderBy: { name: "asc" },
@@ -178,9 +221,10 @@ export async function getGroupsForForm(formId: string) {
 
   return {
     isCreator,
-    groups: groups.map(({ user, userId: ownerId, ...group }) => ({
+    groups: groups.map(({ user, userId: ownerId, teams, ...group }) => ({
       ...group,
       isOwn: ownerId === userId,
+      canEdit: ownerId === userId || teams.some((t) => t.canEdit),
       ownerName: ownerId === userId ? null : displayName(user),
     })),
   };
@@ -212,7 +256,7 @@ export async function renameGroup(
   if (invalid) return { error: invalid };
 
   const { count } = await prisma.group.updateMany({
-    where: { id: groupId, userId },
+    where: { id: groupId, ...editableGroupsWhere(userId) },
     data: { name: name.trim() },
   });
   if (count === 0) return { error: "Group not found" };
@@ -256,30 +300,30 @@ export async function deleteGroup(
 
 // ─── Sharing ─────────────────────────────────────────────────────────────────
 
-/** Shares a group with a team the owner owns or admins. */
+/**
+ * Shares a group the user can edit with a team they own or admin, letting
+ * its members use the group, or also edit it when `canEdit` is set.
+ */
 export async function shareGroupWithTeam(
   groupId: string,
   teamId: string,
+  canEdit = false,
 ): Promise<{ shared: true } | { error: string }> {
   const userId = await requireUserId();
   const group = await prisma.group.findFirst({
-    where: { id: groupId, userId },
+    where: { id: groupId, ...editableGroupsWhere(userId) },
     select: { id: true },
   });
   if (!group) return { error: "Group not found" };
 
-  const membership = await prisma.teamMember.findFirst({
-    where: { teamId, userId, role: { in: [...COLLECTION_MANAGER_ROLES] } },
-    select: { id: true },
-  });
-  if (!membership) {
+  if (!(await managesTeam(userId, teamId))) {
     return { error: "You must be a team owner or admin to share with it" };
   }
 
   await prisma.groupTeam.upsert({
     where: { groupId_teamId: { groupId, teamId } },
-    update: {},
-    create: { groupId, teamId },
+    update: { canEdit },
+    create: { groupId, teamId, canEdit },
   });
   revalidatePath("/dashboard/groups");
   revalidatePath(`/dashboard/groups/${groupId}`);
@@ -287,26 +331,69 @@ export async function shareGroupWithTeam(
 }
 
 /**
- * Stops sharing a group with a team. Refused while another user's form
- * reaches the group only through this team and uses it, since that
- * dropdown would go empty.
+ * Whether the user may change or remove the group's sharing with this team:
+ * the owner may for any team; someone else who can edit the group only for
+ * teams they own or admin. Returns the group's owner and shared team ids.
+ */
+async function findManageableShare(
+  userId: string,
+  groupId: string,
+  teamId: string,
+): Promise<{ ownerId: string; teamIds: string[] } | { error: string }> {
+  const group = await prisma.group.findFirst({
+    where: { id: groupId, ...editableGroupsWhere(userId) },
+    select: { userId: true, teams: { select: { teamId: true } } },
+  });
+  if (!group) return { error: "Group not found" };
+
+  const teamIds = group.teams.map((t) => t.teamId);
+  if (!teamIds.includes(teamId)) {
+    return { error: "This group isn't shared with that team" };
+  }
+  if (group.userId !== userId && !(await managesTeam(userId, teamId))) {
+    return {
+      error: "Only the group's owner or the team's owners and admins can change this",
+    };
+  }
+  return { ownerId: group.userId, teamIds };
+}
+
+/** Gives a team the group is shared with edit access, or takes it away. */
+export async function setGroupTeamAccess(
+  groupId: string,
+  teamId: string,
+  canEdit: boolean,
+): Promise<{ canEdit: boolean } | { error: string }> {
+  const userId = await requireUserId();
+  const share = await findManageableShare(userId, groupId, teamId);
+  if ("error" in share) return share;
+
+  await prisma.groupTeam.updateMany({
+    where: { groupId, teamId },
+    data: { canEdit },
+  });
+  revalidatePath("/dashboard/groups");
+  revalidatePath(`/dashboard/groups/${groupId}`);
+  return { canEdit };
+}
+
+/**
+ * Stops sharing a group with a team. Refused while a form not created by
+ * the group's owner reaches the group only through this team and uses it,
+ * since that dropdown would go empty.
  */
 export async function unshareGroupFromTeam(
   groupId: string,
   teamId: string,
 ): Promise<{ unshared: true } | { error: string }> {
   const userId = await requireUserId();
-  const group = await prisma.group.findFirst({
-    where: { id: groupId, userId },
-    select: { teams: { select: { teamId: true } } },
-  });
-  if (!group) return { error: "Group not found" };
+  const share = await findManageableShare(userId, groupId, teamId);
+  if ("error" in share) return share;
 
-  const otherTeamIds = group.teams
-    .map((t) => t.teamId)
-    .filter((id) => id !== teamId);
+  const otherTeamIds = share.teamIds.filter((id) => id !== teamId);
   const titles = await formsUsingGroup(groupId, {
-    userId: { not: userId },
+    // The owner's forms can always use their own group.
+    userId: { not: share.ownerId },
     AND: [
       formsReachingTeamGroupsWhere([teamId]),
       ...(otherTeamIds.length > 0
@@ -332,7 +419,7 @@ export async function unshareGroupFromTeam(
  * Replaces a group's names with `members`, in that order. Entries with the
  * id of an existing member keep that id (so a rename stays the same member);
  * entries without one are added; existing members left out are removed.
- * Only the group's owner can do this.
+ * Anyone who can edit the group can do this.
  */
 export async function saveGroupMembers(
   groupId: string,
@@ -347,7 +434,7 @@ export async function saveGroupMembers(
   if (invalid) return { error: invalid };
 
   const group = await prisma.group.findFirst({
-    where: { id: groupId, userId },
+    where: { id: groupId, ...editableGroupsWhere(userId) },
     select: { id: true, members: { select: { id: true, label: true } } },
   });
   if (!group) return { error: "Group not found" };

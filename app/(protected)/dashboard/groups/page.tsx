@@ -83,11 +83,12 @@ export default function GroupsPage() {
         toast.error(result.error);
         return;
       }
-      setGroups((prev) =>
+      const rename = <T extends { id: string; name: string }>(prev: T[]) =>
         prev
           .map((g) => (g.id === id ? { ...g, name: result.name } : g))
-          .sort((a, b) => a.name.localeCompare(b.name)),
-      );
+          .sort((a, b) => a.name.localeCompare(b.name));
+      setGroups(rename);
+      setSharedGroups(rename);
       setRenameId(null);
       toast.success("Group renamed");
     });
@@ -218,28 +219,66 @@ export default function GroupsPage() {
         <div className="mt-10">
           <h2 className="text-lg font-semibold">Shared with you</h2>
           <p className="text-sm text-muted-foreground">
-            You can use these on your team&apos;s forms. Only their owners can
-            change them.
+            You can use these on your team&apos;s forms. Only their owners, and
+            teams given edit access, can change them.
           </p>
           <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {sharedGroups.map((group) => (
               <Card
                 key={group.id}
-                className="cursor-pointer p-5 transition-shadow hover:shadow-md"
+                className="group relative cursor-pointer p-5 transition-shadow hover:shadow-md"
                 onClick={() => router.push(`/dashboard/groups/${group.id}`)}
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="rounded-lg bg-muted p-2">
-                    <List className="size-5 text-muted-foreground" />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="rounded-lg bg-muted p-2">
+                      <List className="size-5 text-muted-foreground" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="flex items-center gap-2 font-semibold">
+                        <span className="truncate">{group.name}</span>
+                        {group.canEdit && (
+                          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                            Can edit
+                          </span>
+                        )}
+                      </h3>
+                      <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                        {group._count.members} name
+                        {group._count.members !== 1 ? "s" : ""} &middot;{" "}
+                        {group.ownerName}, via {group.teamNames.join(", ")}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <h3 className="truncate font-semibold">{group.name}</h3>
-                    <p className="mt-0.5 truncate text-sm text-muted-foreground">
-                      {group._count.members} name
-                      {group._count.members !== 1 ? "s" : ""} &middot;{" "}
-                      {group.ownerName}, via {group.teamNames.join(", ")}
-                    </p>
-                  </div>
+                  {group.canEdit && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        asChild
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="size-8 p-0 opacity-0 group-hover:opacity-100"
+                          aria-label={`Actions for ${group.name}`}
+                        >
+                          <MoreHorizontal className="size-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRenameId(group.id);
+                            setRenameName(group.name);
+                          }}
+                        >
+                          <Pencil className="mr-2 size-4" />
+                          Rename
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                 </div>
               </Card>
             ))}

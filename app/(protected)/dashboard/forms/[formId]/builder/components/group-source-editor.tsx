@@ -142,7 +142,7 @@ export function GroupSourceEditor({
                   target="_blank"
                   className="text-primary hover:underline"
                 >
-                  {selected.isOwn ? "Edit group" : "View group"}
+                  {selected.canEdit ? "Edit group" : "View group"}
                 </Link>
               </p>
             )}
