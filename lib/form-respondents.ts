@@ -41,7 +41,7 @@ export function normalizeEmailDomains(domains: string[]): string[] {
     }
     cleaned.add(domain);
   }
-  return [...cleaned];
+  return Array.from(cleaned);
 }
 
 /** Exact domain match: "bornwest.com" doesn't let in "mail.bornwest.com". */
