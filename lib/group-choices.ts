@@ -8,10 +8,10 @@ import { prisma } from "@/lib/db";
 // copied into the form; they're looked up whenever the form is shown or a
 // response is saved, so editing the group changes the form straight away.
 //
-// A form can use a group its creator owns, or one shared with a team the
-// form is shared with (directly or through its collection). A groupId
-// pointing at any other group is ignored, so a form can't expose a list its
-// team hasn't been given.
+// A form can use a group its creator owns, one shared with a team the form
+// is shared with (directly or through its collection), or one shared with a
+// team its creator is on. A groupId pointing at any other group is ignored,
+// so a form can't expose a list its team hasn't been given.
 
 /** The form a question belongs to: its id and its creator. */
 export type FormRef = { id: string; userId: string };
@@ -36,6 +36,13 @@ export function formGroupsWhere(form: FormRef): Prisma.GroupWhereInput {
     OR: [
       { userId: form.userId },
       { teams: { some: { team: teamsOfFormWhere(form.id) } } },
+      // A new form isn't shared with any team yet, so this is what lets its
+      // creator use a group someone shared with their team.
+      {
+        teams: {
+          some: { team: { members: { some: { userId: form.userId } } } },
+        },
+      },
     ],
   };
 }
@@ -50,11 +57,43 @@ export function formsOnTeamsWhere(teamIds: string[]): Prisma.FormWhereInput {
   };
 }
 
+/**
+ * Forms that can use a group shared with any of these teams: forms shared
+ * with one of them, and forms whose creator is on one of them.
+ */
+export function formsReachingTeamGroupsWhere(
+  teamIds: string[],
+): Prisma.FormWhereInput {
+  return {
+    OR: [
+      formsOnTeamsWhere(teamIds),
+      { user: { teamMembers: { some: { teamId: { in: teamIds } } } } },
+    ],
+  };
+}
+
 /** Other users' groups shared with a team the user belongs to. */
 export function sharedGroupsWhere(userId: string): Prisma.GroupWhereInput {
   return {
     userId: { not: userId },
     teams: { some: { team: { members: { some: { userId } } } } },
+  };
+}
+
+/**
+ * Groups the user can edit: their own, and ones shared with edit access to
+ * a team they belong to (any role).
+ */
+export function editableGroupsWhere(userId: string): Prisma.GroupWhereInput {
+  return {
+    OR: [
+      { userId },
+      {
+        teams: {
+          some: { canEdit: true, team: { members: { some: { userId } } } },
+        },
+      },
+    ],
   };
 }
 

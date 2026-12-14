@@ -418,7 +418,8 @@ model CollectionTeam {
 
 /// A reusable list of names (e.g. employees) owned by one user. Dropdown
 /// questions can take their options from a group. The owner can share it
-/// with teams, whose members can then use it (but not edit it).
+/// with teams, whose members can then use it; a team given edit access
+/// (GroupTeam.canEdit) can also change its names, rename it and share it.
 model Group {
   id        String   @id @default(cuid())
   name      String
@@ -438,6 +439,8 @@ model GroupTeam {
   id         String   @id @default(cuid())
   groupId    String   @map("group_id")
   teamId     String   @map("team_id")
+  /// Members of the team can edit the group, not just use it.
+  canEdit    Boolean  @default(false) @map("can_edit")
   assignedAt DateTime @default(now()) @map("assigned_at")
 
   group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
