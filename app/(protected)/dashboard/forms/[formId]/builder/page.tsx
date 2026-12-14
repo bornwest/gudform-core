@@ -216,6 +216,10 @@ export default function FormBuilderPage() {
   const [collectIpAddress, setCollectIpAddress] = useState(false);
   const [anonymous, setAnonymous] = useState(false);
   const [oneResponsePerBrowser, setOneResponsePerBrowser] = useState(false);
+  const [requireSignIn, setRequireSignIn] = useState(false);
+  // Comma-separated in the input; saved as a list when the field loses focus.
+  const [allowedDomains, setAllowedDomains] = useState("");
+  const savedAllowedDomainsRef = useRef("");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [autoResponderEnabled, setAutoResponderEnabled] = useState(false);
@@ -292,6 +296,10 @@ export default function FormBuilderPage() {
       setCollectIpAddress(form.collectIpAddress);
       setAnonymous(form.anonymous);
       setOneResponsePerBrowser(form.oneResponsePerBrowser);
+      setRequireSignIn(form.requireSignIn);
+      const loadedDomains = form.allowedEmailDomains.join(", ");
+      setAllowedDomains(loadedDomains);
+      savedAllowedDomainsRef.current = loadedDomains;
       setWebhookUrl(form.webhookUrl || "");
       setWebhookSecret(form.webhookSecret || "");
       setAutoResponderEnabled(form.autoResponderEnabled);
@@ -1749,14 +1757,82 @@ export default function FormBuilderPage() {
               </div>
               <div className="flex items-center justify-between gap-4">
                 <div>
+                  <p className="text-sm font-medium">Require sign-in</p>
+                  <p className="text-xs text-muted-foreground">
+                    Respondents sign in with Google before they see the form.
+                    Their email is stored with their response, unless
+                    responses are anonymous.
+                  </p>
+                </div>
+                <Switch
+                  checked={requireSignIn}
+                  onCheckedChange={async (checked) => {
+                    setRequireSignIn(checked);
+                    try {
+                      await updateForm(formId, { requireSignIn: checked });
+                    } catch {
+                      setRequireSignIn(!checked);
+                      toast.error("Failed to update sign-in requirement");
+                    }
+                  }}
+                />
+              </div>
+              {requireSignIn && (
+                <div className="space-y-1.5">
+                  <p className="text-sm font-medium">Allowed email domains</p>
+                  <Input
+                    value={allowedDomains}
+                    placeholder="bornwest.com"
+                    onChange={(e) => setAllowedDomains(e.target.value)}
+                    onBlur={async () => {
+                      if (allowedDomains === savedAllowedDomainsRef.current) {
+                        return;
+                      }
+                      try {
+                        const updated = await updateForm(formId, {
+                          allowedEmailDomains: allowedDomains.split(","),
+                        });
+                        const saved = updated.allowedEmailDomains.join(", ");
+                        setAllowedDomains(saved);
+                        savedAllowedDomainsRef.current = saved;
+                      } catch {
+                        setAllowedDomains(savedAllowedDomainsRef.current);
+                        toast.error(
+                          "Couldn't save the domains. Separate them with commas, e.g. bornwest.com, example.org",
+                        );
+                      }
+                    }}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Only emails at these domains can respond. Separate them
+                    with commas. Leave empty to let any account respond.
+                  </p>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-4">
+                <div>
                   <p className="text-sm font-medium">
-                    One response per browser
+                    {requireSignIn
+                      ? "One response per person"
+                      : "One response per browser"}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    After submitting, a browser sees &ldquo;You&apos;ve already
-                    responded&rdquo; instead of the form. A light check: a
-                    private window or another browser gets past it. Stores no
-                    identifier, so it works with anonymous responses.
+                    {requireSignIn ? (
+                      <>
+                        After submitting, a respondent sees &ldquo;You&apos;ve
+                        already responded&rdquo; instead of the form, on any
+                        browser. Works with anonymous responses: we record
+                        that they responded, not which response is theirs.
+                      </>
+                    ) : (
+                      <>
+                        After submitting, a browser sees &ldquo;You&apos;ve
+                        already responded&rdquo; instead of the form. A light
+                        check: a private window or another browser gets past
+                        it. Stores no identifier, so it works with anonymous
+                        responses.
+                      </>
+                    )}
                   </p>
                 </div>
                 <Switch

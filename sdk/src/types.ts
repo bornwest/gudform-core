@@ -23,6 +23,8 @@ export interface Form {
   collectIpAddress: boolean;
   anonymous: boolean;
   oneResponsePerBrowser: boolean;
+  requireSignIn: boolean;
+  allowedEmailDomains: string[];
   paymentEnabled: boolean;
   paymentAmount: number | null;
   paymentCurrency: string;
@@ -73,6 +75,8 @@ export interface UpdateFormInput {
   collectIpAddress?: boolean;
   anonymous?: boolean;
   oneResponsePerBrowser?: boolean;
+  requireSignIn?: boolean;
+  allowedEmailDomains?: string[];
   webhookUrl?: string;
   collectionId?: string;
 }

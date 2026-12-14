@@ -28,6 +28,13 @@ import {
   type FormResponseMetadata,
 } from "@/lib/form-response";
 import { requireTurnstileForPublicSubmit } from "@/lib/turnstile";
+import { checkFormSignIn, SIGN_IN_REQUIRED_MESSAGE } from "@/lib/form-sign-in";
+import {
+  AlreadyRespondedError,
+  hasRespondentResponded,
+  normalizeEmailDomains,
+  type Respondent,
+} from "@/lib/form-respondents";
 import {
   ALREADY_RESPONDED_MESSAGE,
   respondedCookieName,
@@ -242,6 +249,8 @@ export async function updateForm(
     collectIpAddress?: boolean;
     anonymous?: boolean;
     oneResponsePerBrowser?: boolean;
+    requireSignIn?: boolean;
+    allowedEmailDomains?: string[];
     paymentEnabled?: boolean;
     paymentAmount?: number;
     paymentCurrency?: string;
@@ -306,6 +315,17 @@ export async function updateForm(
   // An anonymous form never collects IP addresses.
   if (data.anonymous === true || (form.anonymous && data.anonymous !== false)) {
     updateData.collectIpAddress = false;
+  }
+  if (data.allowedEmailDomains !== undefined) {
+    if (
+      !Array.isArray(data.allowedEmailDomains) ||
+      data.allowedEmailDomains.some((domain) => typeof domain !== "string")
+    ) {
+      throw new Error("Allowed email domains must be a list of domains");
+    }
+    updateData.allowedEmailDomains = normalizeEmailDomains(
+      data.allowedEmailDomains,
+    );
   }
 
   // Features follow the form owner's plan, not a team member's.
@@ -436,6 +456,8 @@ export async function duplicateForm(formId: string) {
           showProgressBar: original.showProgressBar,
           anonymous: original.anonymous,
           oneResponsePerBrowser: original.oneResponsePerBrowser,
+          requireSignIn: original.requireSignIn,
+          allowedEmailDomains: original.allowedEmailDomains,
           paymentEnabled: original.paymentEnabled,
           paymentAmount: original.paymentAmount,
           paymentCurrency: original.paymentCurrency,
@@ -1065,24 +1087,56 @@ export async function createPendingResponse(
   selectedOptionIds?: string[],
 ) {
   await requireTurnstileForPublicSubmit(metadata?.turnstileToken);
-  const onePerBrowser = await usesOneResponsePerBrowser(formId);
-  if (onePerBrowser && (await hasRespondedCookie(formId))) {
-    throw new Error(ALREADY_RESPONDED_MESSAGE);
-  }
+  const access = await checkSubmitAccess(formId);
+  if (!access.ok) throw new Error(access.error);
   return createPendingPaymentResponse(
     formId,
     answers,
     await withRequestIp(metadata),
     selectedOptionIds,
+    access.respondent,
   );
 }
 
-async function usesOneResponsePerBrowser(formId: string): Promise<boolean> {
+/**
+ * Whether the current visitor may respond to the form right now:
+ * - Private forms: signed in with an allowed email domain, and (with "One
+ *   response per person" on) hasn't responded yet. Returns the respondent.
+ * - Other forms: with "One response per browser" on, this browser hasn't
+ *   responded yet.
+ */
+async function checkSubmitAccess(
+  formId: string,
+): Promise<{ ok: true; respondent?: Respondent } | { ok: false; error: string }> {
   const form = await prisma.form.findUnique({
     where: { id: formId },
-    select: { oneResponsePerBrowser: true },
+    select: {
+      requireSignIn: true,
+      allowedEmailDomains: true,
+      oneResponsePerBrowser: true,
+    },
   });
-  return form?.oneResponsePerBrowser === true;
+  if (!form) return { ok: true }; // Saving reports "Form not found".
+
+  const signIn = await checkFormSignIn(form);
+  if (signIn.status === "signed-out" || signIn.status === "wrong-domain") {
+    return { ok: false, error: SIGN_IN_REQUIRED_MESSAGE };
+  }
+  if (signIn.status === "ok") {
+    const { respondent } = signIn;
+    if (
+      respondent.onePerPerson &&
+      (await hasRespondentResponded(formId, respondent.userId))
+    ) {
+      return { ok: false, error: ALREADY_RESPONDED_MESSAGE };
+    }
+    return { ok: true, respondent };
+  }
+
+  if (form.oneResponsePerBrowser && (await hasRespondedCookie(formId))) {
+    return { ok: false, error: ALREADY_RESPONDED_MESSAGE };
+  }
+  return { ok: true };
 }
 
 // The cookie is only read here. It's set by /api/forms/<id>/responded, which
@@ -1098,8 +1152,12 @@ async function hasRespondedCookie(formId: string): Promise<boolean> {
  * production and the respondent needs to know what happened:
  * - { error, questionId }: someone else took the name they picked on a
  *   one-per-name dropdown first.
- * - { error, alreadyResponded }: this browser already responded to a form
- *   with "One response per browser" on.
+ * - { error, alreadyResponded }: this browser (or, on a private form, this
+ *   person) already responded to a form with "One response per browser"
+ *   on. Also returned when a private form's sign-in is missing or for the
+ *   wrong domain (e.g. they signed out in another tab): either way the form
+ *   shows the message and reloads the page, which then shows the right
+ *   screen.
  */
 export async function submitFormResponse(
   formId: string,
@@ -1111,20 +1169,25 @@ export async function submitFormResponse(
   | { error: string; alreadyResponded: true }
 > {
   await requireTurnstileForPublicSubmit(metadata?.turnstileToken);
-  const onePerBrowser = await usesOneResponsePerBrowser(formId);
-  if (onePerBrowser && (await hasRespondedCookie(formId))) {
-    return { error: ALREADY_RESPONDED_MESSAGE, alreadyResponded: true };
+  const access = await checkSubmitAccess(formId);
+  if (!access.ok) {
+    return { error: access.error, alreadyResponded: true };
   }
   try {
     const response = await createCompletedFormResponse(
       formId,
       answers,
       await withRequestIp(metadata),
+      { respondent: access.respondent },
     );
     return { id: response.id };
   } catch (error) {
     if (error instanceof OptionTakenError) {
       return { error: error.message, questionId: error.questionId };
+    }
+    // Two tabs submitting at once: the second loses.
+    if (error instanceof AlreadyRespondedError) {
+      return { error: error.message, alreadyResponded: true };
     }
     throw error;
   }

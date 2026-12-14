@@ -227,6 +227,9 @@ export default function FormResponsesPage() {
     toast.success("Form moved");
   };
 
+  // Private forms that aren't anonymous store the respondent's email.
+  const hasRespondentEmails = responses.some((r) => r.respondentEmail);
+
   const handleDownloadCSV = () => {
     if (responses.length === 0) {
       toast.error("No responses to export");
@@ -248,6 +251,7 @@ export default function FormResponsesPage() {
       "Response ID",
       "Submitted At",
       "Status",
+      ...(hasRespondentEmails ? ["Email"] : []),
       "Payment Status",
       "Payment Amount",
       "IP Address",
@@ -267,6 +271,7 @@ export default function FormResponsesPage() {
           ? new Date(response.completedAt).toISOString()
           : new Date(response.startedAt).toISOString(),
         response.completedAt ? "Completed" : "Partial",
+        ...(hasRespondentEmails ? [response.respondentEmail || ""] : []),
         response.paymentStatus || "",
         response.paymentAmount
           ? formatPaymentAmount(response.paymentAmount, response.paymentCurrency || "usd")
@@ -566,6 +571,7 @@ export default function FormResponsesPage() {
                   <TableHead className="w-12" />
                   <TableHead>Response ID</TableHead>
                   <TableHead>Submitted</TableHead>
+                  {hasRespondentEmails && <TableHead>Email</TableHead>}
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -575,6 +581,7 @@ export default function FormResponsesPage() {
                   <ResponseRow
                     key={response.id}
                     response={response}
+                    showEmail={hasRespondentEmails}
                     isExpanded={expandedId === response.id}
                     onToggle={() => toggleExpanded(response.id)}
                     onDelete={isOwner ? () => handleDelete(response.id) : undefined}
@@ -631,12 +638,15 @@ export default function FormResponsesPage() {
 
 function ResponseRow({
   response,
+  showEmail,
   isExpanded,
   onToggle,
   onDelete,
   isPending,
 }: {
   response: FormResponse;
+  /** Adds the Email column, for private forms that store it. */
+  showEmail: boolean;
   isExpanded: boolean;
   onToggle: () => void;
   /** Owner-only; omitted for team members. */
@@ -670,6 +680,13 @@ function ResponseRow({
             </span>
           </div>
         </TableCell>
+        {showEmail && (
+          <TableCell className="text-sm">
+            {response.respondentEmail || (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </TableCell>
+        )}
         <TableCell>
           <Badge
             variant={isCompleted ? "default" : "secondary"}
@@ -716,7 +733,7 @@ function ResponseRow({
       {/* Expanded answer details */}
       {isExpanded && (
         <TableRow className="bg-muted/30 hover:bg-muted/30">
-          <TableCell colSpan={5} className="p-0">
+          <TableCell colSpan={showEmail ? 6 : 5} className="p-0">
             <div className="px-6 py-4">
               <h4 className="mb-3 text-sm font-semibold">Answers</h4>
               {response.answers.length === 0 ? (
@@ -771,6 +788,12 @@ function ResponseRow({
                     {formatDate(
                       new Date(response.completedAt).toISOString(),
                     )}
+                  </div>
+                )}
+                {response.respondentEmail && (
+                  <div>
+                    <span className="font-medium">Email:</span>{" "}
+                    {response.respondentEmail}
                   </div>
                 )}
                 {response.ipAddress && (
