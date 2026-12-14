@@ -8,7 +8,7 @@ import { getCurrentUser } from "@/lib/session";
 import { COLLECTION_MANAGER_ROLES, editableFormsWhere } from "@/lib/form-access";
 import {
   formGroupsWhere,
-  formsOnTeamsWhere,
+  formsReachingTeamGroupsWhere,
   sharedGroupsWhere,
 } from "@/lib/group-choices";
 import { validateGroupName, validateMemberLabels } from "@/lib/groups";
@@ -146,7 +146,7 @@ export async function getGroupById(groupId: string) {
 /**
  * Groups the user may choose for a dropdown on this form: groups the live
  * form can use (the creator's own, or shared with a team the form is shared
- * with) that the user can also see (their own, or shared with a team they're
+ * with or the creator is on) that the user can also see (their own, or shared with a team they're
  * on). Whatever is picked here shows up for respondents, and nobody sees
  * another user's private group.
  */
@@ -238,7 +238,10 @@ export async function deleteGroup(
   if (!group) return { error: "Group not found" };
 
   const titles = await formsUsingGroup(groupId, {
-    OR: [{ userId }, formsOnTeamsWhere(group.teams.map((t) => t.teamId))],
+    OR: [
+      { userId },
+      formsReachingTeamGroupsWhere(group.teams.map((t) => t.teamId)),
+    ],
   });
   if (titles.length > 0) {
     return {
@@ -305,9 +308,9 @@ export async function unshareGroupFromTeam(
   const titles = await formsUsingGroup(groupId, {
     userId: { not: userId },
     AND: [
-      formsOnTeamsWhere([teamId]),
+      formsReachingTeamGroupsWhere([teamId]),
       ...(otherTeamIds.length > 0
-        ? [{ NOT: formsOnTeamsWhere(otherTeamIds) }]
+        ? [{ NOT: formsReachingTeamGroupsWhere(otherTeamIds) }]
         : []),
     ],
   });
