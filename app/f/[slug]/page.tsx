@@ -18,9 +18,15 @@ import {
 } from "@/lib/responded-cookie";
 
 import { getScreenFormat } from "@/lib/screen-format";
+import {
+  checkFormSignIn,
+  isGoogleSignInConfigured,
+} from "@/lib/form-sign-in";
+import { hasRespondentResponded } from "@/lib/form-respondents";
 
 import { AlreadyResponded } from "./already-responded";
 import { FormClosed } from "./form-closed";
+import { SignInButtons } from "./sign-in-buttons";
 
 interface FormPageProps {
   params: Promise<{
@@ -83,25 +89,73 @@ export default async function PublicFormPage({
     notFound();
   }
 
-  // This browser already responded to a "One response per browser" form.
-  if (
+  // Screens shown instead of the form, styled like its welcome screen.
+  const welcome = form.questions.find((q) => q.type === "WELCOME_SCREEN");
+  const screen = (message: string, children?: React.ReactNode) => (
+    <AlreadyResponded
+      title={form.title}
+      message={message}
+      format={getScreenFormat(
+        "WELCOME_SCREEN",
+        welcome?.properties as Record<string, unknown> | undefined,
+      )}
+      backgroundColor={form.backgroundColor}
+      themeMode={form.themeMode}
+    >
+      {children}
+    </AlreadyResponded>
+  );
+
+  if (!isPreview && form.requireSignIn) {
+    // Private form: sign in first, with an allowed email domain.
+    const signIn = await checkFormSignIn(form);
+    const googleEnabled = isGoogleSignInConfigured();
+    const domains = form.allowedEmailDomains;
+    const domainNote =
+      domains.length > 0
+        ? ` Only ${domains.map((d) => `@${d}`).join(", ")} accounts can respond.`
+        : "";
+
+    if (signIn.status === "signed-out") {
+      const privacyNote = form.anonymous
+        ? " Your answers stay anonymous: your email isn't stored with them."
+        : " Your email will be recorded with your response.";
+      return screen(
+        `Sign in${googleEnabled ? " with Google" : ""} to fill in this form.${domainNote}${privacyNote}`,
+        <SignInButtons
+          slug={form.slug}
+          mode="signed-out"
+          googleEnabled={googleEnabled}
+          allowedEmailDomains={domains}
+        />,
+      );
+    }
+    if (signIn.status === "wrong-domain") {
+      return screen(
+        `You're signed in as ${signIn.email}.${domainNote}`,
+        <SignInButtons
+          slug={form.slug}
+          mode="wrong-domain"
+          googleEnabled={googleEnabled}
+          allowedEmailDomains={domains}
+        />,
+      );
+    }
+    // This person already responded to a "One response per person" form.
+    if (
+      signIn.status === "ok" &&
+      form.oneResponsePerBrowser &&
+      (await hasRespondentResponded(form.id, signIn.respondent.userId))
+    ) {
+      return screen(ALREADY_RESPONDED_MESSAGE);
+    }
+  } else if (
+    // This browser already responded to a "One response per browser" form.
     !isPreview &&
     form.oneResponsePerBrowser &&
     (await cookies()).has(respondedCookieName(form.id))
   ) {
-    const welcome = form.questions.find((q) => q.type === "WELCOME_SCREEN");
-    return (
-      <AlreadyResponded
-        title={form.title}
-        message={ALREADY_RESPONDED_MESSAGE}
-        format={getScreenFormat(
-          "WELCOME_SCREEN",
-          welcome?.properties as Record<string, unknown> | undefined,
-        )}
-        backgroundColor={form.backgroundColor}
-        themeMode={form.themeMode}
-      />
-    );
+    return screen(ALREADY_RESPONDED_MESSAGE);
   }
 
   // Track form view (non-preview only, fire-and-forget). Anonymous forms

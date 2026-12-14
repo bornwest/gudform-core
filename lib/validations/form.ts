@@ -228,6 +228,8 @@ export const updateFormSchema = z.object({
   collectIpAddress: z.boolean().optional(),
   anonymous: z.boolean().optional(),
   oneResponsePerBrowser: z.boolean().optional(),
+  requireSignIn: z.boolean().optional(),
+  allowedEmailDomains: z.array(z.string()).optional(),
   closeDate: z.string().datetime().optional().nullable(),
   responseLimit: z.number().int().positive().optional().nullable(),
 });

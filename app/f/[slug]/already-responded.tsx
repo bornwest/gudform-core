@@ -12,10 +12,12 @@ import { FormattedText } from "@/components/form-renderer/formatted-text";
 import { FormThemeWrapper } from "@/components/form-renderer/form-theme-wrapper";
 
 /**
- * Shown instead of the form when this browser already responded to a
- * "One response per browser" form. Laid out like the form's welcome screen
- * (same image, background and text formatting) so it still looks like the
- * form, just without the Start button.
+ * Shown instead of the form when this browser (or, on private forms, this
+ * person) already responded to a "One response per browser" form. Laid out
+ * like the form's welcome screen (same image, background and text
+ * formatting) so it still looks like the form, just without the Start
+ * button. The sign-in screens of private forms reuse it, with their buttons
+ * as children.
  */
 export function AlreadyResponded({
   title,
@@ -23,6 +25,7 @@ export function AlreadyResponded({
   format,
   backgroundColor,
   themeMode,
+  children,
 }: {
   title: string;
   message: string;
@@ -30,6 +33,8 @@ export function AlreadyResponded({
   format: ScreenFormat;
   backgroundColor: string;
   themeMode: "LIGHT" | "DARK" | "SYSTEM";
+  /** Shown under the message, e.g. sign-in buttons. */
+  children?: React.ReactNode;
 }) {
   // Same background rules as the form renderer: a SYSTEM-themed form with the
   // default white background follows the OS preference.
@@ -85,6 +90,7 @@ export function AlreadyResponded({
             : undefined
         }
       />
+      {children && <div className="mt-8">{children}</div>}
     </div>
   );
 

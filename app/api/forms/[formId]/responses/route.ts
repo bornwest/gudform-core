@@ -42,6 +42,15 @@ export async function POST(
       return NextResponse.json({ error: "Form is closed" }, { status: 403 });
     }
 
+    // Private forms take responses only through the form page, which
+    // checks the respondent's sign-in.
+    if (form.requireSignIn) {
+      return NextResponse.json(
+        { error: "This form requires sign-in. Fill it in on its own page." },
+        { status: 403 },
+      );
+    }
+
     // One response per browser
     const cookieName = respondedCookieName(formId);
     if (form.oneResponsePerBrowser && req.cookies.has(cookieName)) {

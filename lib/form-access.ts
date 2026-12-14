@@ -94,6 +94,8 @@ export const OWNER_ONLY_FORM_FIELDS = [
   "collectIpAddress",
   "anonymous",
   "oneResponsePerBrowser",
+  "requireSignIn",
+  "allowedEmailDomains",
   "webhookUrl",
   "webhookSecret",
   "autoResponderEnabled",

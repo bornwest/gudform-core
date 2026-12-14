@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { ownedFormsWhere, usableCollectionsWhere } from "@/lib/form-access";
 import { authorizeApiRequest } from "@/lib/api-auth";
 import { COUNTABLE_RESPONSE_WHERE } from "@/lib/response-counts";
+import { normalizeEmailDomains } from "@/lib/form-respondents";
 
 interface RouteContext {
   params: Promise<{ formId: string }>;
@@ -59,6 +60,8 @@ export async function PATCH(req: Request, context: RouteContext) {
     "collectIpAddress",
     "anonymous",
     "oneResponsePerBrowser",
+    "requireSignIn",
+    "allowedEmailDomains",
     "status",
     "collectionId",
   ];
@@ -76,6 +79,27 @@ export async function PATCH(req: Request, context: RouteContext) {
     (form.anonymous && updateData.anonymous !== false)
   ) {
     updateData.collectIpAddress = false;
+  }
+
+  if (updateData.allowedEmailDomains !== undefined) {
+    const domains = updateData.allowedEmailDomains;
+    if (
+      !Array.isArray(domains) ||
+      domains.some((domain: unknown) => typeof domain !== "string")
+    ) {
+      return NextResponse.json(
+        { error: "allowedEmailDomains must be an array of domains" },
+        { status: 400 },
+      );
+    }
+    try {
+      updateData.allowedEmailDomains = normalizeEmailDomains(domains);
+    } catch (error) {
+      return NextResponse.json(
+        { error: (error as Error).message },
+        { status: 400 },
+      );
+    }
   }
 
   if (updateData.collectionId) {

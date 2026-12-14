@@ -6,6 +6,7 @@ import type { PaymentOption, PaymentSelectionMode } from "@/lib/types/payment";
 import { COUNTABLE_RESPONSE_WHERE } from "@/lib/response-counts";
 import { validateAnswers } from "@/lib/validations/form";
 import { claimGroupOptions, withGroupChoices } from "@/lib/group-choices";
+import { recordRespondent, type Respondent } from "@/lib/form-respondents";
 
 export type FormResponseMetadata = {
   ipAddress?: string;
@@ -57,11 +58,20 @@ function storedRequestDetails(
   };
 }
 
+/** A private form's respondent email, unless the form is anonymous. */
+function storedRespondentEmail(
+  form: { anonymous: boolean },
+  respondent?: Respondent,
+): string | null {
+  return respondent && !form.anonymous ? respondent.email : null;
+}
+
 export async function createPendingPaymentResponse(
   formId: string,
   answers: { questionId: string; value: string }[],
   metadata?: FormResponseMetadata,
   selectedOptionIds?: string[],
+  respondent?: Respondent,
 ) {
   answers = stripNulFromAnswers(answers);
   metadata = stripNulFromMetadata(metadata);
@@ -145,6 +155,7 @@ export async function createPendingPaymentResponse(
         formId,
         formVersionId: form.formVersions[0]?.id ?? null,
         ...storedRequestDetails(form, metadata),
+        respondentEmail: storedRespondentEmail(form, respondent),
         paymentStatus: "PENDING",
         paymentAmount: resolvedAmount,
         paymentCurrency: form.paymentCurrency,
@@ -158,6 +169,7 @@ export async function createPendingPaymentResponse(
       },
     });
     await claimGroupOptions(tx, form, form.questions, answers, created.id);
+    if (respondent) await recordRespondent(tx, formId, respondent);
     return created;
   });
 
@@ -178,6 +190,8 @@ export type ResponseTimingOptions = {
    * not held back by the form's response limit, which is for the public.
    */
   skipResponseLimit?: boolean;
+  /** The signed-in respondent of a private form. */
+  respondent?: Respondent;
 };
 
 export function parseResponseTiming(
@@ -238,7 +252,10 @@ export async function createCompletedFormResponse(
 
   if (!form) throw new Error("Form not found");
 
-  const requestDetails = storedRequestDetails(form, metadata);
+  const requestDetails = {
+    ...storedRequestDetails(form, metadata),
+    respondentEmail: storedRespondentEmail(form, options?.respondent),
+  };
 
   if (options?.partial) {
     // In-progress import: like a saved draft, so no required-field validation,
@@ -342,6 +359,9 @@ export async function createCompletedFormResponse(
   const response = await prisma.$transaction(async (tx) => {
     const saved = await saveCompleted(tx);
     await claimGroupOptions(tx, form, form.questions, answers, saved.id);
+    if (options?.respondent) {
+      await recordRespondent(tx, formId, options.respondent);
+    }
     return saved;
   });
 

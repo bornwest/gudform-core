@@ -126,6 +126,8 @@ model User {
   templates            FormTemplate[]
   templateUses         TemplateUse[]
 
+  formResponses        FormRespondent[]
+
   @@map(name: "users")
 }
 
@@ -173,8 +175,13 @@ model Form {
   // instead of the form. A light check: another browser or a private
   // window gets past it.
   oneResponsePerBrowser Boolean @default(false)
+  // Private forms: respondents sign in before they see the form. With
+  // oneResponsePerBrowser on, the check is per person instead of per browser.
+  requireSignIn         Boolean  @default(false)
+  // Only these email domains may respond to a private form. Empty: any.
+  allowedEmailDomains   String[] @default([])
 
-  webhookUrl           String?
+  webhookUrl          String?
   webhookSecret        String?
   autoResponderEnabled Boolean @default(false)
   autoResponderSubject String?
@@ -204,12 +211,29 @@ model Form {
   responses    FormResponse[]
   views        FormView[]
   fileUploads  FileUpload[]
+  respondents  FormRespondent[]
 
   @@index([userId])
   @@index([slug])
   @@index([teamId])
   @@index([collectionId])
   @@map(name: "forms")
+}
+
+// Who responded to a private form with "One response per person" on. Not
+// linked to the response (no response id, no time), so anonymous forms stay
+// anonymous: we know that someone responded, not which response is theirs.
+model FormRespondent {
+  id     String @id @default(cuid())
+  formId String
+  userId String
+
+  form Form @relation(fields: [formId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([formId, userId])
+  @@index([userId])
+  @@map(name: "form_respondents")
 }
 
 model FormVersion {
@@ -262,8 +286,11 @@ model FormResponse {
   ipAddress       String?
   userAgent       String?
   referrer        String?
+  // The signed-in respondent's email on private forms. Never set on
+  // anonymous forms.
+  respondentEmail String?
 
-  paymentStatus           PaymentStatus? @map("payment_status")
+  paymentStatus          PaymentStatus? @map("payment_status")
   paymentAmount           Int?           @map("payment_amount")
   paymentCurrency         String?        @map("payment_currency")
   stripeCheckoutSessionId String?        @map("stripe_checkout_session_id")
